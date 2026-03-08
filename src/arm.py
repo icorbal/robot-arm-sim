@@ -257,7 +257,7 @@ class ArmController:
         # Check final position
         final_pos = self.get_eef_position()
         error = np.linalg.norm(final_pos - target)
-        success = error < self.config.position_tolerance
+        success = bool(error < self.config.position_tolerance)
         if success:
             logger.info(f"Move completed. Final error: {error:.4f}")
         else:
