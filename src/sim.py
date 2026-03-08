@@ -1,0 +1,156 @@
+"""MuJoCo simulation engine - manages the physics simulation lifecycle."""
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import mujoco
+import numpy as np
+
+from .arm import ArmConfig, ArmController, load_arm_config
+from .scene import (
+    Prop,
+    SceneConfig,
+    build_model_xml,
+    get_prop_state,
+    load_scene_config,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class Simulation:
+    """MuJoCo simulation engine wrapping model, data, arm controller, and scene."""
+
+    def __init__(self, arm_config_path: str, scene_config_path: str, visualize: bool = False):
+        self._arm_config_path = arm_config_path
+        self._scene_config_path = scene_config_path
+        self._visualize = visualize
+        self._viewer = None
+
+        self.arm_config: ArmConfig = load_arm_config(arm_config_path)
+        self.scene_config: SceneConfig = load_scene_config(scene_config_path)
+
+        self._init_simulation()
+
+    def _init_simulation(self) -> None:
+        """Initialize MuJoCo model and data from configs."""
+        # Resolve model path relative to arm config
+        arm_config_dir = Path(self._arm_config_path).parent.parent
+        model_path = arm_config_dir / self.arm_config.model_path
+
+        logger.info(f"Building model from {model_path} with {len(self.scene_config.props)} props")
+
+        # Build XML with props injected
+        xml_string = build_model_xml(model_path, self.scene_config.props)
+
+        # Load into MuJoCo
+        self.model = mujoco.MjModel.from_xml_string(xml_string)
+        self.data = mujoco.MjData(self.model)
+
+        # Initialize arm controller
+        self.arm = ArmController(self.model, self.data, self.arm_config)
+
+        # Set arm to home position
+        self.arm.set_to_home()
+
+        # Forward to initialize all derived quantities
+        mujoco.mj_forward(self.model, self.data)
+
+        logger.info("Simulation initialized successfully")
+
+    def reset(self) -> dict:
+        """Reset simulation to initial state."""
+        logger.info("Resetting simulation")
+        self.scene_config = load_scene_config(self._scene_config_path)
+        self._init_simulation()
+        return self.get_scene_state()
+
+    def load_scene(self, scene_data: dict) -> dict:
+        """Load a new scene from config data (not file)."""
+        logger.info("Loading new scene")
+        props = []
+        for p in scene_data.get("props", []):
+            props.append(Prop(
+                id=p["id"],
+                type=p["type"],
+                color=p["color"],
+                color_name=p.get("color_name", "unknown"),
+                size=p["size"],
+                position=p["position"],
+                mass=p.get("mass", 0.1),
+            ))
+
+        ws = scene_data.get("workspace", {})
+        self.scene_config = SceneConfig(
+            name=scene_data.get("name", "custom"),
+            description=scene_data.get("description", ""),
+            workspace_bounds=ws.get("bounds", self.scene_config.workspace_bounds),
+            surface_height=ws.get("surface_height", self.scene_config.surface_height),
+            props=props,
+        )
+        self._init_simulation()
+        return self.get_scene_state()
+
+    def execute_commands(self, commands: list[dict]) -> dict:
+        """Execute a list of gripper commands sequentially.
+
+        Commands format:
+        [
+            {"type": "move_to", "position": [x, y, z], "rotation": [r, p, y]},
+            {"type": "grip_open"},
+            {"type": "grip_close"},
+        ]
+        """
+        results = []
+        for i, cmd in enumerate(commands):
+            cmd_type = cmd.get("type", "")
+            logger.info(f"Executing command {i+1}/{len(commands)}: {cmd_type}")
+
+            if cmd_type == "move_to":
+                pos = cmd.get("position")
+                rot = cmd.get("rotation")
+                if pos is None:
+                    results.append({"command": cmd_type, "success": False, "error": "Missing position"})
+                    continue
+                success = self.arm.move_to(pos, rot)
+                results.append({"command": cmd_type, "success": success, "position": pos})
+
+            elif cmd_type == "grip_open":
+                success = self.arm.grip_open()
+                results.append({"command": cmd_type, "success": success})
+
+            elif cmd_type == "grip_close":
+                success = self.arm.grip_close()
+                results.append({"command": cmd_type, "success": success})
+
+            else:
+                results.append({"command": cmd_type, "success": False, "error": f"Unknown command: {cmd_type}"})
+
+        return {
+            "commands_executed": len(commands),
+            "results": results,
+            "scene_state": self.get_scene_state(),
+        }
+
+    def get_scene_state(self) -> dict:
+        """Get full scene state including arm and all props."""
+        arm_state = self.arm.get_state()
+
+        props_state = []
+        for prop in self.scene_config.props:
+            props_state.append(get_prop_state(self.model, self.data, prop))
+
+        return {
+            "arm": arm_state,
+            "props": props_state,
+            "workspace": {
+                "bounds": self.scene_config.workspace_bounds,
+                "surface_height": self.scene_config.surface_height,
+            },
+        }
+
+    def step(self, n: int = 1) -> None:
+        """Step the simulation forward."""
+        for _ in range(n):
+            mujoco.mj_step(self.model, self.data)

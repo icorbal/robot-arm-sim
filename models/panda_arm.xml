@@ -1,0 +1,142 @@
+<mujoco model="panda_arm">
+  <compiler angle="radian" meshdir="." autolimits="true"/>
+
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicit">
+    <flag contact="enable"/>
+  </option>
+
+  <default>
+    <joint damping="5" armature="0.1"/>
+    <geom condim="4" friction="1.0 0.005 0.0001" margin="0.001"/>
+    <position kp="500" kv="50"/>
+    <default class="visual">
+      <geom contype="0" conaffinity="0" group="1"/>
+    </default>
+    <default class="collision">
+      <geom group="3"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="floor_tex" type="2d" builtin="checker" rgb1="0.9 0.9 0.9" rgb2="0.7 0.7 0.7" width="512" height="512"/>
+    <material name="floor_mat" texture="floor_tex" texrepeat="4 4" reflectance="0.1"/>
+    <material name="arm_mat" rgba="0.9 0.9 0.9 1"/>
+    <material name="gripper_mat" rgba="0.3 0.3 0.3 1"/>
+    <material name="table_mat" rgba="0.6 0.5 0.4 1"/>
+  </asset>
+
+  <worldbody>
+    <!-- Floor -->
+    <geom name="floor" type="plane" size="2 2 0.1" material="floor_mat"/>
+    <light pos="0 0 3" dir="0 0 -1" diffuse="0.8 0.8 0.8" specular="0.3 0.3 0.3"/>
+    <light pos="1 1 2" dir="-0.5 -0.5 -1" diffuse="0.4 0.4 0.4"/>
+
+    <!-- Table -->
+    <body name="table" pos="0.5 0 0">
+      <geom name="table_top" type="box" size="0.4 0.5 0.02" pos="0 0 0.4" material="table_mat" mass="50"/>
+      <geom name="table_leg1" type="cylinder" size="0.03 0.2" pos="0.35 0.45 0.2" material="table_mat"/>
+      <geom name="table_leg2" type="cylinder" size="0.03 0.2" pos="-0.35 0.45 0.2" material="table_mat"/>
+      <geom name="table_leg3" type="cylinder" size="0.03 0.2" pos="0.35 -0.45 0.2" material="table_mat"/>
+      <geom name="table_leg4" type="cylinder" size="0.03 0.2" pos="-0.35 -0.45 0.2" material="table_mat"/>
+    </body>
+
+    <!-- Robot arm base mounted at origin -->
+    <body name="base_link" pos="0 0 0.42">
+      <geom name="base_geom" type="cylinder" size="0.06 0.03" material="arm_mat" mass="5"/>
+
+      <!-- Joint 1: Base rotation -->
+      <body name="link1" pos="0 0 0.03">
+        <joint name="joint1" type="hinge" axis="0 0 1" range="-2.8973 2.8973"/>
+        <geom name="link1_geom" type="cylinder" size="0.05 0.08" pos="0 0 0.08" material="arm_mat" mass="3"/>
+
+        <!-- Joint 2: Shoulder -->
+        <body name="link2" pos="0 0 0.16">
+          <joint name="joint2" type="hinge" axis="0 1 0" range="-1.7628 1.7628"/>
+          <geom name="link2_geom" type="capsule" size="0.04" fromto="0 0 0 0 0 0.16" material="arm_mat" mass="3"/>
+
+          <!-- Joint 3: Elbow rotation -->
+          <body name="link3" pos="0 0 0.16">
+            <joint name="joint3" type="hinge" axis="0 0 1" range="-2.8973 2.8973"/>
+            <geom name="link3_geom" type="cylinder" size="0.04 0.02" material="arm_mat" mass="2"/>
+
+            <!-- Joint 4: Elbow bend -->
+            <body name="link4" pos="0 0 0.02">
+              <joint name="joint4" type="hinge" axis="0 -1 0" range="-3.0718 -0.0698"/>
+              <geom name="link4_geom" type="capsule" size="0.035" fromto="0 0 0 0 0 0.16" material="arm_mat" mass="2"/>
+
+              <!-- Joint 5: Wrist rotation -->
+              <body name="link5" pos="0 0 0.16">
+                <joint name="joint5" type="hinge" axis="0 0 1" range="-2.8973 2.8973"/>
+                <geom name="link5_geom" type="cylinder" size="0.035 0.02" material="arm_mat" mass="1.5"/>
+
+                <!-- Joint 6: Wrist bend -->
+                <body name="link6" pos="0 0 0.02">
+                  <joint name="joint6" type="hinge" axis="0 1 0" range="-0.0175 3.7525"/>
+                  <geom name="link6_geom" type="capsule" size="0.03" fromto="0 0 0 0 0 0.1" material="arm_mat" mass="1"/>
+
+                  <!-- Joint 7: Wrist rotation (flange) -->
+                  <body name="link7" pos="0 0 0.1">
+                    <joint name="joint7" type="hinge" axis="0 0 1" range="-2.8973 2.8973"/>
+                    <geom name="link7_geom" type="cylinder" size="0.03 0.015" material="arm_mat" mass="0.5"/>
+
+                    <!-- Gripper base -->
+                    <body name="gripper_base" pos="0 0 0.015">
+                      <geom name="gripper_base_geom" type="box" size="0.03 0.03 0.015" material="gripper_mat" mass="0.5"/>
+
+                      <!-- EEF site for IK target -->
+                      <site name="eef_site" pos="0 0 0.065" size="0.005" rgba="1 0 0 1"/>
+
+                      <!-- Left finger -->
+                      <body name="left_finger" pos="0 0 0.03">
+                        <joint name="finger_joint_left" type="slide" axis="0 1 0" range="0 0.04"/>
+                        <geom name="left_finger_geom" type="box" size="0.01 0.005 0.035" pos="0 0.005 0.02" material="gripper_mat" mass="0.1"/>
+                        <site name="left_finger_tip" pos="0 0.005 0.055" size="0.003" rgba="0 1 0 0.5"/>
+                      </body>
+
+                      <!-- Right finger -->
+                      <body name="right_finger" pos="0 0 0.03">
+                        <joint name="finger_joint_right" type="slide" axis="0 -1 0" range="0 0.04"/>
+                        <geom name="right_finger_geom" type="box" size="0.01 0.005 0.035" pos="0 -0.005 0.02" material="gripper_mat" mass="0.1"/>
+                        <site name="right_finger_tip" pos="0 -0.005 0.055" size="0.003" rgba="0 1 0 0.5"/>
+                      </body>
+
+                    </body>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+
+    <!-- Props will be added dynamically below this marker -->
+    <!-- PROPS_MARKER -->
+
+  </worldbody>
+
+  <actuator>
+    <position name="act_joint1" joint="joint1" kp="500" kv="50"/>
+    <position name="act_joint2" joint="joint2" kp="500" kv="50"/>
+    <position name="act_joint3" joint="joint3" kp="500" kv="50"/>
+    <position name="act_joint4" joint="joint4" kp="500" kv="50"/>
+    <position name="act_joint5" joint="joint5" kp="200" kv="30"/>
+    <position name="act_joint6" joint="joint6" kp="200" kv="30"/>
+    <position name="act_joint7" joint="joint7" kp="100" kv="20"/>
+    <position name="act_finger_left" joint="finger_joint_left" kp="200" kv="10"/>
+    <position name="act_finger_right" joint="finger_joint_right" kp="200" kv="10"/>
+  </actuator>
+
+  <sensor>
+    <jointpos name="joint1_pos" joint="joint1"/>
+    <jointpos name="joint2_pos" joint="joint2"/>
+    <jointpos name="joint3_pos" joint="joint3"/>
+    <jointpos name="joint4_pos" joint="joint4"/>
+    <jointpos name="joint5_pos" joint="joint5"/>
+    <jointpos name="joint6_pos" joint="joint6"/>
+    <jointpos name="joint7_pos" joint="joint7"/>
+    <framepos name="eef_pos" objtype="site" objname="eef_site"/>
+    <framequat name="eef_quat" objtype="site" objname="eef_site"/>
+  </sensor>
+
+</mujoco>

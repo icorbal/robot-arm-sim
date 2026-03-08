@@ -1,0 +1,40 @@
+scene:
+  name: "colored_blocks"
+  description: "Colored blocks on a table for pick-and-place tasks"
+
+workspace:
+  bounds: [0.1, 0.9, -0.4, 0.4]
+  surface_height: 0.42
+
+props:
+  - id: "red_box"
+    type: "box"
+    color: [1.0, 0.0, 0.0, 1.0]
+    color_name: "red"
+    size: [0.03, 0.03, 0.03]
+    position: [0.5, 0.15, 0.45]
+    mass: 0.1
+
+  - id: "blue_box"
+    type: "box"
+    color: [0.0, 0.0, 1.0, 1.0]
+    color_name: "blue"
+    size: [0.03, 0.03, 0.03]
+    position: [0.5, -0.15, 0.45]
+    mass: 0.1
+
+  - id: "green_box"
+    type: "box"
+    color: [0.0, 1.0, 0.0, 1.0]
+    color_name: "green"
+    size: [0.03, 0.03, 0.03]
+    position: [0.6, 0.0, 0.45]
+    mass: 0.1
+
+  - id: "yellow_cylinder"
+    type: "cylinder"
+    color: [1.0, 1.0, 0.0, 1.0]
+    color_name: "yellow"
+    size: [0.02, 0.04]
+    position: [0.4, 0.1, 0.46]
+    mass: 0.08
