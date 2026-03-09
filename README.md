@@ -1,6 +1,6 @@
 # Robot Arm Simulator (RASim)
 
-MuJoCo-based 7-DOF robot arm simulator with a REST API. Part of the Robot Arm project — works with [Robot Arm Services (RAServ)](https://github.com/iagocorbal/robot-arm-services) for LLM-driven task planning.
+MuJoCo-based 7-DOF robot arm simulator with a REST API. Part of the Robot Arm project — works with [Robot Arm Services (RAServ)](https://github.com/icorbal/robot-arm-services) for LLM-driven task planning.
 
 ## Overview
 
@@ -12,7 +12,7 @@ Simulates a Franka Panda-like arm with a parallel-jaw gripper on a tabletop work
 
 ```bash
 # Clone and set up
-git clone https://github.com/iagocorbal/robot-arm-sim.git
+git clone https://github.com/icorbal/robot-arm-sim.git
 cd robot-arm-sim
 python3 -m venv venv
 source venv/bin/activate
