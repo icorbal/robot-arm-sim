@@ -31,16 +31,16 @@
     <light pos="0 0 3" dir="0 0 -1" diffuse="0.8 0.8 0.8" specular="0.3 0.3 0.3"/>
     <light pos="1 1 2" dir="-0.5 -0.5 -1" diffuse="0.4 0.4 0.4"/>
 
-    <!-- Table -->
-    <body name="table" pos="0.5 0 0">
-      <geom name="table_top" type="box" size="0.4 0.5 0.02" pos="0 0 0.4" material="table_mat" mass="50"/>
-      <geom name="table_leg1" type="cylinder" size="0.03 0.2" pos="0.35 0.45 0.2" material="table_mat"/>
-      <geom name="table_leg2" type="cylinder" size="0.03 0.2" pos="-0.35 0.45 0.2" material="table_mat"/>
-      <geom name="table_leg3" type="cylinder" size="0.03 0.2" pos="0.35 -0.45 0.2" material="table_mat"/>
-      <geom name="table_leg4" type="cylinder" size="0.03 0.2" pos="-0.35 -0.45 0.2" material="table_mat"/>
+    <!-- Table — extends behind the arm base so it's visually mounted on the table -->
+    <body name="table" pos="0.35 0 0">
+      <geom name="table_top" type="box" size="0.55 0.5 0.02" pos="0 0 0.4" material="table_mat" mass="50"/>
+      <geom name="table_leg1" type="cylinder" size="0.03 0.2" pos="0.5 0.45 0.2" material="table_mat"/>
+      <geom name="table_leg2" type="cylinder" size="0.03 0.2" pos="-0.5 0.45 0.2" material="table_mat"/>
+      <geom name="table_leg3" type="cylinder" size="0.03 0.2" pos="0.5 -0.45 0.2" material="table_mat"/>
+      <geom name="table_leg4" type="cylinder" size="0.03 0.2" pos="-0.5 -0.45 0.2" material="table_mat"/>
     </body>
 
-    <!-- Robot arm base mounted at origin -->
+    <!-- Robot arm base mounted on the table surface -->
     <body name="base_link" pos="0 0 0.42">
       <geom name="base_geom" type="cylinder" size="0.06 0.03" material="arm_mat" mass="5"/>
 

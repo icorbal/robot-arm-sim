@@ -143,15 +143,30 @@ class ArmController:
     def solve_ik(self, target_pos: np.ndarray, target_rot: np.ndarray | None = None) -> np.ndarray | None:
         """Solve inverse kinematics using damped least squares (Jacobian-based).
 
+        Position is the primary objective. Orientation is applied as a
+        nullspace bias using the arm's redundant DOF (7 joints > 3 position DOF),
+        so it never fights with position accuracy.
+
         Args:
             target_pos: Target position [x, y, z]
-            target_rot: Target rotation as euler angles [r, p, y] (optional)
+            target_rot: Target rotation as euler angles [r, p, y] (optional).
+                        If None, defaults to top-down orientation (-Z).
 
         Returns:
             Joint positions if solution found, None otherwise
         """
         cfg = self.config
         n_joints = len(self._joint_ids)
+
+        # Default to top-down grasp: gripper Z-axis points down
+        if target_rot is not None:
+            target_rot_mat = _euler_to_rotation_matrix(np.array(target_rot))
+        else:
+            target_rot_mat = np.array([
+                [1.0,  0.0,  0.0],
+                [0.0, -1.0,  0.0],
+                [0.0,  0.0, -1.0],
+            ])
 
         # Save current state
         qpos_save = self.data.qpos.copy()
@@ -164,38 +179,62 @@ class ArmController:
         jacp = np.zeros((3, self.model.nv))
         jacr = np.zeros((3, self.model.nv))
 
+        best_q = q.copy()
+        best_pos_error = float("inf")
+
         for iteration in range(cfg.ik_max_iterations):
             # Set joint positions and forward kinematics
             for i, idx in enumerate(self._joint_qpos_indices):
                 self.data.qpos[idx] = q[i]
             mujoco.mj_forward(self.model, self.data)
 
-            # Current EEF position
+            # Position error
             current_pos = self.data.site_xpos[self._eef_site_id].copy()
             pos_error = target_pos - current_pos
+            pos_error_norm = np.linalg.norm(pos_error)
 
-            error_norm = np.linalg.norm(pos_error)
-            if error_norm < cfg.ik_tolerance:
-                logger.debug(f"IK converged in {iteration} iterations (error: {error_norm:.6f})")
-                # Restore state but return solution
+            if pos_error_norm < best_pos_error:
+                best_pos_error = pos_error_norm
+                best_q = q.copy()
+
+            if pos_error_norm < cfg.ik_tolerance:
+                logger.debug(f"IK converged in {iteration} iters (pos: {pos_error_norm:.6f})")
                 self.data.qpos[:] = qpos_save
                 self.data.qvel[:] = qvel_save
                 self.data.ctrl[:] = ctrl_save
                 mujoco.mj_forward(self.model, self.data)
                 return q.copy()
 
-            # Compute Jacobian
+            # Compute Jacobians
             mujoco.mj_jacSite(self.model, self.data, jacp, jacr, self._eef_site_id)
 
-            # Extract columns for our joints
-            J = np.zeros((3, n_joints))
+            # Extract position Jacobian columns for our joints
+            Jp = np.zeros((3, n_joints))
+            Jr = np.zeros((3, n_joints))
             for i, dof_idx in enumerate(self._joint_dof_indices):
-                J[:, i] = jacp[:, dof_idx]
+                Jp[:, i] = jacp[:, dof_idx]
+                Jr[:, i] = jacr[:, dof_idx]
 
-            # Damped least squares: dq = J^T (J J^T + λ²I)^{-1} error
+            # Primary: position via damped least squares
             lam = cfg.ik_damping
-            JJT = J @ J.T + (lam ** 2) * np.eye(3)
-            dq = J.T @ np.linalg.solve(JJT, pos_error)
+            JJT = Jp @ Jp.T + (lam ** 2) * np.eye(3)
+            dq_pos = Jp.T @ np.linalg.solve(JJT, pos_error)
+
+            # Nullspace orientation bias: project orientation correction into
+            # the nullspace of the position Jacobian so it doesn't hurt position
+            # N = I - J^+ J (nullspace projector)
+            J_pinv = Jp.T @ np.linalg.solve(JJT, Jp)  # J^+ J
+            N = np.eye(n_joints) - J_pinv
+
+            # Orientation error
+            current_rot_mat = self.data.site_xmat[self._eef_site_id].reshape(3, 3)
+            rot_error_mat = target_rot_mat @ current_rot_mat.T
+            rot_error = _rotation_matrix_to_rotvec(rot_error_mat)
+
+            # Orientation correction projected through nullspace
+            dq_orient = 0.5 * N @ (Jr.T @ rot_error)
+
+            dq = dq_pos + dq_orient
 
             # Scale step
             dq_norm = np.linalg.norm(dq)
@@ -215,10 +254,12 @@ class ArmController:
         self.data.ctrl[:] = ctrl_save
         mujoco.mj_forward(self.model, self.data)
 
-        logger.warning(f"IK did not converge after {cfg.ik_max_iterations} iterations (error: {error_norm:.6f})")
-        # Return best solution anyway if close enough
-        if error_norm < cfg.ik_tolerance * 5:
-            return q.copy()
+        logger.warning(
+            f"IK did not converge after {cfg.ik_max_iterations} iters "
+            f"(pos: {best_pos_error:.4f})"
+        )
+        if best_pos_error < cfg.ik_tolerance * 5:
+            return best_q.copy()
         return None
 
     def move_to(self, target_pos: list[float], target_rot: list[float] | None = None) -> bool:
@@ -325,3 +366,47 @@ def _rotation_matrix_to_euler(R: np.ndarray) -> np.ndarray:
         yaw = 0.0
 
     return np.array([roll, pitch, yaw])
+
+
+def _euler_to_rotation_matrix(euler: np.ndarray) -> np.ndarray:
+    """Convert euler angles (roll, pitch, yaw) to 3x3 rotation matrix."""
+    r, p, y = euler
+    cr, sr = np.cos(r), np.sin(r)
+    cp, sp = np.cos(p), np.sin(p)
+    cy, sy = np.cos(y), np.sin(y)
+
+    return np.array([
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp,     cp * sr,                cp * cr],
+    ])
+
+
+def _rotation_matrix_to_rotvec(R: np.ndarray) -> np.ndarray:
+    """Convert rotation matrix to rotation vector (axis * angle).
+
+    Used for computing orientation error in IK.
+    """
+    # Use Rodrigues' formula inverse
+    trace = R[0, 0] + R[1, 1] + R[2, 2]
+    angle = np.arccos(np.clip((trace - 1.0) / 2.0, -1.0, 1.0))
+
+    if angle < 1e-6:
+        return np.zeros(3)
+
+    if np.pi - angle < 1e-6:
+        # Near 180°: extract axis from R + I
+        M = R + np.eye(3)
+        col = np.argmax(np.sum(M ** 2, axis=0))
+        axis = M[:, col]
+        axis = axis / np.linalg.norm(axis)
+        return axis * angle
+
+    # General case
+    axis = np.array([
+        R[2, 1] - R[1, 2],
+        R[0, 2] - R[2, 0],
+        R[1, 0] - R[0, 1],
+    ])
+    axis = axis / (2.0 * np.sin(angle))
+    return axis * angle
