@@ -1,10 +1,12 @@
 """MuJoCo simulation engine - manages the physics simulation lifecycle."""
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
 import mujoco
+import mujoco.viewer
 import numpy as np
 
 from .arm import ArmConfig, ArmController, load_arm_config
@@ -27,6 +29,7 @@ class Simulation:
         self._scene_config_path = scene_config_path
         self._visualize = visualize
         self._viewer = None
+        self._viewer_lock = threading.Lock()
 
         self.arm_config: ArmConfig = load_arm_config(arm_config_path)
         self.scene_config: SceneConfig = load_scene_config(scene_config_path)
@@ -48,8 +51,11 @@ class Simulation:
         self.model = mujoco.MjModel.from_xml_string(xml_string)
         self.data = mujoco.MjData(self.model)
 
-        # Initialize arm controller
-        self.arm = ArmController(self.model, self.data, self.arm_config)
+        # Initialize arm controller (with viewer sync callback when visualizing)
+        self.arm = ArmController(
+            self.model, self.data, self.arm_config,
+            step_callback=self._sync_viewer if self._visualize else None,
+        )
 
         # Set arm to home position
         self.arm.set_to_home()
@@ -57,13 +63,50 @@ class Simulation:
         # Forward to initialize all derived quantities
         mujoco.mj_forward(self.model, self.data)
 
+        # Launch viewer if requested
+        if self._visualize:
+            self._open_viewer()
+
         logger.info("Simulation initialized successfully")
+
+    # -- Viewer management --------------------------------------------------
+
+    def _open_viewer(self) -> None:
+        """Open MuJoCo passive viewer (non-blocking, runs in background thread)."""
+        self._close_viewer()
+        try:
+            self._viewer = mujoco.viewer.launch_passive(
+                self.model, self.data, show_left_ui=False, show_right_ui=False
+            )
+            logger.info("MuJoCo viewer opened")
+        except Exception as e:
+            logger.warning(f"Could not open viewer: {e}")
+            self._viewer = None
+
+    def _close_viewer(self) -> None:
+        """Close the viewer if it's open."""
+        if self._viewer is not None:
+            try:
+                self._viewer.close()
+            except Exception:
+                pass
+            self._viewer = None
+
+    def _sync_viewer(self) -> None:
+        """Sync viewer with current simulation state (call after physics changes)."""
+        if self._viewer is not None:
+            try:
+                self._viewer.sync()
+            except Exception:
+                # Viewer was closed by the user
+                self._viewer = None
 
     def reset(self) -> dict:
         """Reset simulation to initial state."""
         logger.info("Resetting simulation")
         self.scene_config = load_scene_config(self._scene_config_path)
         self._init_simulation()
+        self._sync_viewer()
         return self.get_scene_state()
 
     def load_scene(self, scene_data: dict) -> dict:
@@ -90,6 +133,7 @@ class Simulation:
             props=props,
         )
         self._init_simulation()
+        self._sync_viewer()
         return self.get_scene_state()
 
     def execute_commands(self, commands: list[dict]) -> dict:
@@ -114,14 +158,17 @@ class Simulation:
                     results.append({"command": cmd_type, "success": False, "error": "Missing position"})
                     continue
                 success = self.arm.move_to(pos, rot)
+                self._sync_viewer()
                 results.append({"command": cmd_type, "success": success, "position": pos})
 
             elif cmd_type == "grip_open":
                 success = self.arm.grip_open()
+                self._sync_viewer()
                 results.append({"command": cmd_type, "success": success})
 
             elif cmd_type == "grip_close":
                 success = self.arm.grip_close()
+                self._sync_viewer()
                 results.append({"command": cmd_type, "success": success})
 
             else:
@@ -154,3 +201,4 @@ class Simulation:
         """Step the simulation forward."""
         for _ in range(n):
             mujoco.mj_step(self.model, self.data)
+        self._sync_viewer()

@@ -68,11 +68,13 @@ def load_arm_config(path: str | Path) -> ArmConfig:
 class ArmController:
     """Controls the robot arm - IK, motion planning, gripper."""
 
-    def __init__(self, model: mujoco.MjModel, data: mujoco.MjData, config: ArmConfig):
+    def __init__(self, model: mujoco.MjModel, data: mujoco.MjData, config: ArmConfig,
+                 step_callback: Any = None):
         self.model = model
         self.data = data
         self.config = config
         self._gripper_open = True
+        self._step_callback = step_callback
 
         # Cache joint and actuator IDs
         self._joint_ids = [
@@ -99,6 +101,12 @@ class ArmController:
         )
 
         logger.info(f"ArmController initialized with {len(self._joint_ids)} joints")
+
+    def _step(self) -> None:
+        """Single simulation step with optional viewer sync callback."""
+        mujoco.mj_step(self.model, self.data)
+        if self._step_callback is not None:
+            self._step_callback()
 
     def get_eef_position(self) -> np.ndarray:
         """Get current end-effector position."""
@@ -248,11 +256,11 @@ class ArmController:
                 self.data.ctrl[act_id] = interp_joints[i]
 
             # Step simulation
-            mujoco.mj_step(self.model, self.data)
+            self._step()
 
         # Settle
         for _ in range(self.config.settling_steps):
-            mujoco.mj_step(self.model, self.data)
+            self._step()
 
         # Check final position
         final_pos = self.get_eef_position()
@@ -272,7 +280,7 @@ class ArmController:
 
         # Let simulation settle
         for _ in range(self.config.settling_steps):
-            mujoco.mj_step(self.model, self.data)
+            self._step()
 
         self._gripper_open = True
         return True
@@ -285,7 +293,7 @@ class ArmController:
 
         # Let simulation settle
         for _ in range(self.config.settling_steps):
-            mujoco.mj_step(self.model, self.data)
+            self._step()
 
         self._gripper_open = False
         return True
