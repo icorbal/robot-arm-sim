@@ -36,9 +36,10 @@ def get_sim() -> Simulation:
 # --- Request/Response Models ---
 
 class Command(BaseModel):
-    type: str = Field(..., description="Command type: move_to, grip_open, grip_close")
-    position: list[float] | None = Field(None, description="Target position [x, y, z] for move_to")
+    type: str = Field(..., description="Command type: move_to, place, grip_open, grip_close")
+    position: list[float] | None = Field(None, description="Target position [x, y, z] for move_to/place")
     rotation: list[float] | None = Field(None, description="Target rotation [r, p, y] for move_to")
+    target_top_z: float | None = Field(None, description="Top Z of the target surface for place command")
 
 
 class ExecuteRequest(BaseModel):

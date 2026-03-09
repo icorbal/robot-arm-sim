@@ -313,6 +313,66 @@ class ArmController:
             logger.warning(f"Move completed with high error: {error:.4f}")
         return success
 
+    # Distance from EEF site to bottom of finger tips
+    FINGER_CLEARANCE = 0.05  # 5cm below EEF control point
+
+    def place_at(self, target_pos: list[float], target_top_z: float) -> bool:
+        """Smart placement: lower as close as safely possible, release, retract.
+
+        Calculates the minimum safe EEF height to avoid finger collision with
+        the target surface, lowers to that height centered over the target X/Y,
+        opens the gripper gently, then retracts upward.
+
+        Args:
+            target_pos: [x, y, z] center of the target object (or surface point)
+            target_top_z: Z coordinate of the top surface to place onto
+
+        Returns:
+            True if placement completed
+        """
+        # Minimum EEF Z where finger tips just clear the target surface
+        # Add 0.005m (5mm) safety margin
+        min_safe_z = target_top_z + self.FINGER_CLEARANCE + 0.005
+        approach_z = min_safe_z + 0.08  # approach from 8cm above safe height
+
+        x, y = target_pos[0], target_pos[1]
+
+        logger.info(
+            f"Place: target_top={target_top_z:.4f}, safe_z={min_safe_z:.4f}, "
+            f"approach_z={approach_z:.4f}, xy=[{x:.4f}, {y:.4f}]"
+        )
+
+        # 1. Move above target at approach height
+        if not self.move_to([x, y, approach_z]):
+            logger.warning("Place: failed to reach approach position")
+            return False
+
+        # 2. Lower to minimum safe release height
+        if not self.move_to([x, y, min_safe_z]):
+            logger.warning("Place: failed to reach release height")
+            return False
+
+        # 3. Open gripper gently (shorter settle time for less disturbance)
+        logger.info("Place: releasing object")
+        for act_id in self._gripper_actuator_ids:
+            self.data.ctrl[act_id] = self.config.gripper_open_pos
+
+        # Gentle settle — fewer steps so the arm doesn't push the object
+        for _ in range(200):
+            self._step()
+
+        self._gripper_open = True
+
+        # 4. Retract upward immediately (before object settles fully)
+        self.move_to([x, y, approach_z])
+
+        # 5. Let physics settle with arm out of the way
+        for _ in range(300):
+            self._step()
+
+        logger.info("Place: completed")
+        return True
+
     def grip_open(self) -> bool:
         """Open the gripper."""
         logger.info("Opening gripper")

@@ -204,6 +204,17 @@ class Simulation:
                 self._sync_viewer()
                 results.append({"command": cmd_type, "success": success, "position": pos})
 
+            elif cmd_type == "place":
+                pos = cmd.get("position")
+                target_top_z = cmd.get("target_top_z")
+                if pos is None or target_top_z is None:
+                    results.append({"command": cmd_type, "success": False,
+                                    "error": "Missing position or target_top_z"})
+                    continue
+                success = self.arm.place_at(pos, target_top_z)
+                self._sync_viewer()
+                results.append({"command": cmd_type, "success": success, "position": pos})
+
             elif cmd_type == "grip_open":
                 success = self.arm.grip_open()
                 self._sync_viewer()
