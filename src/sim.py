@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 # Target viewer refresh rate (Hz) when visualizing
 _VIEWER_FPS = 60
+# How many sim steps between viewer syncs (computed at init from timestep)
 
 
 class Simulation:
@@ -35,6 +36,8 @@ class Simulation:
         self._viewer = None
         self._viewer_lock = threading.Lock()
         self._last_sync_time: float = 0.0
+        self._step_count: int = 0
+        self._steps_per_sync: int = 1  # updated after model loads
 
         self.arm_config: ArmConfig = load_arm_config(arm_config_path)
         self.scene_config: SceneConfig = load_scene_config(scene_config_path)
@@ -61,6 +64,10 @@ class Simulation:
             self.model, self.data, self.arm_config,
             step_callback=self._realtime_step_callback if self._visualize else None,
         )
+
+        # Compute how many sim steps per viewer sync frame
+        sim_rate = 1.0 / self.model.opt.timestep  # e.g. 500 Hz
+        self._steps_per_sync = max(1, int(sim_rate / _VIEWER_FPS))  # e.g. 8
 
         # Set arm to home position
         self.arm.set_to_home()
@@ -109,24 +116,33 @@ class Simulation:
     def _realtime_step_callback(self) -> None:
         """Called after each mj_step during arm motion.
 
-        Paces the simulation to real-time and syncs the viewer at ~60fps.
-        This makes the arm move smoothly instead of teleporting.
+        Batches steps and sleeps once per viewer frame (~60fps) instead of
+        every single step.  This avoids thousands of tiny time.sleep() calls
+        whose OS overhead dominates and spike CPU usage.
         """
-        now = time.monotonic()
-        frame_interval = 1.0 / _VIEWER_FPS
+        self._step_count += 1
 
-        # Sync viewer at target fps
-        if self._viewer is not None and (now - self._last_sync_time) >= frame_interval:
+        if self._step_count < self._steps_per_sync:
+            return  # accumulate steps, no sleep yet
+
+        # Time for a viewer frame — sync and pace
+        self._step_count = 0
+        frame_duration = self._steps_per_sync * self.model.opt.timestep  # ~0.016s
+
+        # Sync viewer
+        if self._viewer is not None:
             try:
                 self._viewer.sync()
             except Exception:
                 self._viewer = None
-            self._last_sync_time = now
 
-        # Real-time pacing: sleep for the simulation timestep
-        # This makes 1 second of sim time take ~1 second of wall time
-        timestep = self.model.opt.timestep  # typically 0.002s
-        time.sleep(timestep)
+        # Real-time pacing: measure elapsed and sleep the remainder
+        now = time.monotonic()
+        elapsed = now - self._last_sync_time if self._last_sync_time > 0 else frame_duration
+        sleep_time = frame_duration - elapsed
+        if sleep_time > 0.001:
+            time.sleep(sleep_time)
+        self._last_sync_time = time.monotonic()
 
     def reset(self) -> dict:
         """Reset simulation to initial state."""
