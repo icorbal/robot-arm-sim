@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,9 @@ from .scene import (
 
 logger = logging.getLogger(__name__)
 
+# Target viewer refresh rate (Hz) when visualizing
+_VIEWER_FPS = 60
+
 
 class Simulation:
     """MuJoCo simulation engine wrapping model, data, arm controller, and scene."""
@@ -30,6 +34,7 @@ class Simulation:
         self._visualize = visualize
         self._viewer = None
         self._viewer_lock = threading.Lock()
+        self._last_sync_time: float = 0.0
 
         self.arm_config: ArmConfig = load_arm_config(arm_config_path)
         self.scene_config: SceneConfig = load_scene_config(scene_config_path)
@@ -51,10 +56,10 @@ class Simulation:
         self.model = mujoco.MjModel.from_xml_string(xml_string)
         self.data = mujoco.MjData(self.model)
 
-        # Initialize arm controller (with viewer sync callback when visualizing)
+        # Initialize arm controller (with real-time callback when visualizing)
         self.arm = ArmController(
             self.model, self.data, self.arm_config,
-            step_callback=self._sync_viewer if self._visualize else None,
+            step_callback=self._realtime_step_callback if self._visualize else None,
         )
 
         # Set arm to home position
@@ -93,13 +98,35 @@ class Simulation:
             self._viewer = None
 
     def _sync_viewer(self) -> None:
-        """Sync viewer with current simulation state (call after physics changes)."""
+        """Sync viewer with current simulation state."""
         if self._viewer is not None:
             try:
                 self._viewer.sync()
             except Exception:
                 # Viewer was closed by the user
                 self._viewer = None
+
+    def _realtime_step_callback(self) -> None:
+        """Called after each mj_step during arm motion.
+
+        Paces the simulation to real-time and syncs the viewer at ~60fps.
+        This makes the arm move smoothly instead of teleporting.
+        """
+        now = time.monotonic()
+        frame_interval = 1.0 / _VIEWER_FPS
+
+        # Sync viewer at target fps
+        if self._viewer is not None and (now - self._last_sync_time) >= frame_interval:
+            try:
+                self._viewer.sync()
+            except Exception:
+                self._viewer = None
+            self._last_sync_time = now
+
+        # Real-time pacing: sleep for the simulation timestep
+        # This makes 1 second of sim time take ~1 second of wall time
+        timestep = self.model.opt.timestep  # typically 0.002s
+        time.sleep(timestep)
 
     def reset(self) -> dict:
         """Reset simulation to initial state."""

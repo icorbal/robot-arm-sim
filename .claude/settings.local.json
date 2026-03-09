@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ss:*)",
+      "Bash(lsof:*)",
+      "Bash(curl:*)",
+      "Bash(ip addr:*)",
+      "Bash(sudo iptables:*)",
+      "Bash(ip route:*)"
+    ]
+  }
+}
