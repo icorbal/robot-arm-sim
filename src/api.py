@@ -1,12 +1,42 @@
 """FastAPI REST endpoints for the robot arm simulator."""
 
 import logging
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from .sim import Simulation
+
+
+def _get_git_version() -> dict[str, str]:
+    """Read git commit hash and timestamp at startup."""
+    repo_dir = Path(__file__).parent.parent
+    try:
+        commit = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=repo_dir, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+        timestamp = subprocess.check_output(
+            ["git", "log", "-1", "--format=%ci"],
+            cwd=repo_dir, text=True, stderr=subprocess.DEVNULL,
+        ).strip()
+        dirty = subprocess.call(
+            ["git", "diff", "--quiet"],
+            cwd=repo_dir, stderr=subprocess.DEVNULL,
+        ) != 0
+        return {
+            "service": "rasim",
+            "commit": commit + ("-dirty" if dirty else ""),
+            "committed": timestamp,
+        }
+    except Exception:
+        return {"service": "rasim", "commit": "unknown", "committed": "unknown"}
+
+
+_VERSION = _get_git_version()
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +93,12 @@ class HealthResponse(BaseModel):
 async def health():
     """Health check endpoint."""
     return HealthResponse(status="ok")
+
+
+@app.get("/version")
+async def version():
+    """Return service version (git commit)."""
+    return _VERSION
 
 
 @app.get("/scene-state")
