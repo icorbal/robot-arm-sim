@@ -49,6 +49,14 @@ Default: `http://localhost:8100`
 {"status": "ok"}
 ```
 
+### GET /version
+
+Returns the service version (git commit hash and timestamp).
+
+```json
+{"service": "rasim", "commit": "f118bca", "committed": "2026-03-10 16:00:00 +0100"}
+```
+
 ### GET /scene-state
 
 Returns the full simulation state — arm pose, all props, workspace bounds.
@@ -97,6 +105,8 @@ Execute gripper commands sequentially. Returns execution results + final scene s
 - `move_to` — Move gripper to `[x, y, z]` (optional `rotation` as `[r, p, y]`)
 - `grip_open` — Open parallel-jaw gripper
 - `grip_close` — Close parallel-jaw gripper
+- `place` — Smart placement: provide `position` and `target_top_z`. The simulator calculates safe release height, lowers precisely, opens the gripper gently, and retracts. Always prefer this over manual lower + grip_open sequences.
+- `retract` — Retract arm to a safe transit position above the workspace
 
 ### POST /scene/reset
 
@@ -117,6 +127,7 @@ Load a new scene dynamically:
       "color_name": "red",
       "size": [0.03, 0.03, 0.03],
       "position": [0.5, 0.0, 0.45],
+      "rotation": [0.0, 0.0, 0.5],
       "mass": 0.1
     }
   ]
@@ -137,9 +148,9 @@ Load a new scene dynamically:
 robot-arm-sim/
 ├── src/
 │   ├── sim.py       # Simulation engine — lifecycle, command execution
-│   ├── arm.py       # Arm controller — damped Jacobian IK, smooth motion
-│   ├── scene.py     # Scene/prop management — dynamic MJCF generation
-│   └── api.py       # FastAPI REST endpoints
+│   ├── arm.py       # Arm controller — damped Jacobian IK, L-shaped motion, safe transit
+│   ├── scene.py     # Scene/prop management — dynamic MJCF generation with rotation support
+│   └── api.py       # FastAPI REST endpoints (incl. /version)
 ├── models/
 │   └── panda_arm.xml  # MuJoCo MJCF model (7-DOF arm + gripper + table)
 ├── configs/
@@ -165,13 +176,23 @@ workspace:
 
 props:
   - id: "red_box"
-    type: "box"           # box | sphere | cylinder
-    color: [1, 0, 0, 1]   # RGBA
+    type: "box"              # box | sphere | cylinder
+    color: [1, 0, 0, 1]     # RGBA
     color_name: "red"
-    size: [0.03, 0.03, 0.03]  # half-extents for box, [radius] for sphere, [radius, half-height] for cylinder
+    size: [0.03, 0.03, 0.03] # half-extents for box, [radius] for sphere, [radius, half-height] for cylinder
     position: [0.5, 0.0, 0.45]
+    rotation: [0.0, 0.0, 0.4] # euler angles [roll, pitch, yaw] in radians (optional, default [0,0,0])
     mass: 0.1
 ```
+
+## Motion Control
+
+The arm controller uses several strategies to avoid collisions with workspace objects:
+
+- **L-shaped trajectories** — For any lateral move >3cm, the arm lifts to a safe height, moves laterally, then lowers. This prevents the arm links from sweeping through the workspace.
+- **Safe transit** — The arm retracts to a safe position (near the base, high above objects) between pick and place operations.
+- **Mandatory retract** — After every placement, the arm automatically retracts to the safe transit position.
+- **Damped Jacobian IK** — Position is the primary objective; orientation is applied as a nullspace bias using the 7-DOF redundancy.
 
 ## Arm Configuration
 
@@ -189,10 +210,10 @@ The arm config (`configs/panda.yaml`) controls:
 `models/panda_arm.xml` defines a custom 7-DOF Panda-like arm:
 
 - 7 revolute joints with realistic limits
-- Parallel-jaw gripper (2 slide joints)
+- Parallel-jaw gripper (2 slide joints, 8cm max opening)
 - Position-controlled actuators (PD control)
 - Flat table workspace with legs
-- End-effector tracking site for IK
+- End-effector tracking site for IK (2cm above finger tips)
 - Contact physics enabled (gravity, friction, collisions)
 
 The model uses a `<!-- PROPS_MARKER -->` comment that gets replaced dynamically with scene props at load time.
