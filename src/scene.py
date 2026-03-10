@@ -64,12 +64,34 @@ def load_scene_config(path: str | Path) -> SceneConfig:
     )
 
 
+def _euler_to_quat(euler: list[float]) -> list[float]:
+    """Convert euler angles (roll, pitch, yaw) to quaternion (w, x, y, z)."""
+    r, p, y = euler
+    cr, sr = np.cos(r / 2), np.sin(r / 2)
+    cp, sp = np.cos(p / 2), np.sin(p / 2)
+    cy, sy = np.cos(y / 2), np.sin(y / 2)
+    return [
+        cr * cp * cy + sr * sp * sy,  # w
+        sr * cp * cy - cr * sp * sy,  # x
+        cr * sp * cy + sr * cp * sy,  # y
+        cr * cp * sy - sr * sp * cy,  # z
+    ]
+
+
 def generate_props_xml(props: list[Prop]) -> str:
     """Generate MJCF XML snippet for scene props."""
     lines = []
     for prop in props:
         color_str = " ".join(f"{c:.2f}" for c in prop.color)
         pos_str = " ".join(f"{p:.4f}" for p in prop.position)
+
+        # Rotation: convert euler (roll, pitch, yaw) to MuJoCo quaternion
+        has_rotation = any(abs(a) > 1e-6 for a in prop.rotation)
+        quat_attr = ""
+        if has_rotation:
+            quat = _euler_to_quat(prop.rotation)
+            quat_str = " ".join(f"{q:.6f}" for q in quat)
+            quat_attr = f' quat="{quat_str}"'
 
         if prop.type == "box":
             size_str = " ".join(f"{s:.4f}" for s in prop.size)
@@ -85,7 +107,7 @@ def generate_props_xml(props: list[Prop]) -> str:
             continue
 
         lines.append(
-            f'    <body name="{prop.id}" pos="{pos_str}">'
+            f'    <body name="{prop.id}" pos="{pos_str}"{quat_attr}>'
             f'\n      <freejoint name="{prop.id}_joint"/>'
             f'\n      <geom name="{prop.id}_geom" type="{geom_type}" '
             f'size="{size_str}" rgba="{color_str}" mass="{prop.mass:.3f}" '

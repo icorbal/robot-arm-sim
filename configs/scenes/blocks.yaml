@@ -13,6 +13,7 @@ props:
     color_name: "red"
     size: [0.03, 0.03, 0.03]
     position: [0.3, 0.05, 0.45]
+    rotation: [0.0, 0.0, 0.4]   # ~23° yaw
     mass: 0.1
 
   - id: "blue_box"
@@ -21,6 +22,7 @@ props:
     color_name: "blue"
     size: [0.03, 0.03, 0.03]
     position: [0.3, -0.15, 0.45]
+    rotation: [0.0, 0.0, -0.3]  # ~-17° yaw
     mass: 0.1
 
   - id: "green_box"
@@ -29,6 +31,7 @@ props:
     color_name: "green"
     size: [0.03, 0.03, 0.03]
     position: [0.4, 0.0, 0.45]
+    rotation: [0.0, 0.0, 0.7]   # ~40° yaw
     mass: 0.1
 
   - id: "yellow_cylinder"
@@ -37,4 +40,5 @@ props:
     color_name: "yellow"
     size: [0.02, 0.04]
     position: [0.35, 0.15, 0.46]
+    rotation: [0.0, 0.0, 0.0]   # cylinder is rotationally symmetric
     mass: 0.08
