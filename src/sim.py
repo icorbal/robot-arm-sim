@@ -1,10 +1,17 @@
 """MuJoCo simulation engine - manages the physics simulation lifecycle."""
 
+import io
 import logging
+import math
+import os
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+# Auto-detect headless environment and set EGL backend for offscreen rendering
+if "DISPLAY" not in os.environ and "MUJOCO_GL" not in os.environ:
+    os.environ["MUJOCO_GL"] = "egl"
 
 import mujoco
 import mujoco.viewer
@@ -230,6 +237,11 @@ class Simulation:
                 self._sync_viewer()
                 results.append({"command": cmd_type, "success": success})
 
+            elif cmd_type == "observe":
+                success = self.arm.observe()
+                self._sync_viewer()
+                results.append({"command": cmd_type, "success": success})
+
             else:
                 results.append({"command": cmd_type, "success": False, "error": f"Unknown command: {cmd_type}"})
 
@@ -254,6 +266,65 @@ class Simulation:
                 "bounds": self.scene_config.workspace_bounds,
                 "surface_height": self.scene_config.surface_height,
             },
+        }
+
+    def _get_renderer(self, width: int, height: int) -> mujoco.Renderer:
+        """Get or create a cached renderer for the given resolution."""
+        key = (width, height)
+        if not hasattr(self, "_renderers"):
+            self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}
+        if key not in self._renderers:
+            self._renderers[key] = mujoco.Renderer(self.model, height, width)
+        return self._renderers[key]
+
+    def render_camera(self, camera_name: str, width: int = 640, height: int = 480) -> bytes:
+        """Render a camera view and return PNG bytes.
+
+        Args:
+            camera_name: Name of the camera in the MuJoCo model (e.g. "eye_left").
+            width: Image width in pixels.
+            height: Image height in pixels.
+
+        Returns:
+            PNG-encoded image bytes.
+        """
+        cam_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+        if cam_id < 0:
+            raise ValueError(f"Camera '{camera_name}' not found in model")
+
+        renderer = self._get_renderer(width, height)
+        renderer.update_scene(self.data, camera=cam_id)
+        pixels = renderer.render()  # numpy uint8 array (H, W, 3)
+
+        # Encode as PNG
+        from PIL import Image
+        img = Image.fromarray(pixels)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        return buf.getvalue()
+
+    def get_camera_params(self, camera_name: str) -> dict:
+        """Get camera intrinsics and extrinsics for a named camera.
+
+        Args:
+            camera_name: Name of the camera in the MuJoCo model.
+
+        Returns:
+            Dict with fovy, resolution, position (world), rotation_matrix (world).
+        """
+        cam_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+        if cam_id < 0:
+            raise ValueError(f"Camera '{camera_name}' not found in model")
+
+        fovy = float(self.model.cam_fovy[cam_id])
+        pos = self.data.cam_xpos[cam_id].tolist()
+        rot_mat = self.data.cam_xmat[cam_id].reshape(3, 3).tolist()
+
+        return {
+            "name": camera_name,
+            "fovy": fovy,
+            "position": pos,
+            "rotation_matrix": rot_mat,
         }
 
     def step(self, n: int = 1) -> None:

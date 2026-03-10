@@ -5,7 +5,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from .sim import Simulation
@@ -147,4 +148,49 @@ async def scene_load(request: SceneLoadRequest):
         return {"status": "loaded", "scene_state": state}
     except Exception as e:
         logger.error(f"Error loading scene: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# --- Stereo Camera Endpoints ---
+
+@app.get("/eye/left")
+async def eye_left(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
+    """Render left eye camera and return PNG image."""
+    sim = get_sim()
+    try:
+        png_bytes = sim.render_camera("eye_left", width=width, height=height)
+        return Response(content=png_bytes, media_type="image/png")
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error rendering left eye: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/eye/right")
+async def eye_right(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
+    """Render right eye camera and return PNG image."""
+    sim = get_sim()
+    try:
+        png_bytes = sim.render_camera("eye_right", width=width, height=height)
+        return Response(content=png_bytes, media_type="image/png")
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error rendering right eye: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/eye/params")
+async def eye_params():
+    """Return camera intrinsics and extrinsics for both stereo cameras."""
+    sim = get_sim()
+    try:
+        left = sim.get_camera_params("eye_left")
+        right = sim.get_camera_params("eye_right")
+        return {"left": left, "right": right}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error getting camera params: {e}")
         raise HTTPException(status_code=500, detail=str(e))

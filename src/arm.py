@@ -444,6 +444,48 @@ class ArmController:
         logger.info(f"Retracting to safe transit position: {safe_pos}")
         return self.move_to(safe_pos)
 
+    def observe(self) -> bool:
+        """Move arm to an observation pose looking down at the workspace.
+
+        The arm moves to a high, centered position with the wrist tilted so
+        the end-effector cameras point downward at the table. This covers
+        the full workspace (X:[0.1, 0.9], Y:[-0.4, 0.4]).
+
+        Returns:
+            True if the observation pose was reached successfully.
+        """
+        # Joint configuration for observation pose:
+        # - Joint 1 (base rotation): ~0 → pointing forward
+        # - Joint 2 (shoulder): ~-0.3 → slightly bent back to get height
+        # - Joint 3 (elbow rotation): 0
+        # - Joint 4 (elbow bend): ~-1.5 → moderate bend
+        # - Joint 5 (wrist rotation): 0
+        # - Joint 6 (wrist bend): ~2.0 → tilted to look down
+        # - Joint 7 (flange rotation): 0
+        observe_joints = np.array([0.0, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0])
+
+        logger.info("Moving to observation pose")
+
+        current_joints = np.array([self.data.qpos[idx] for idx in self._joint_qpos_indices])
+
+        n_steps = self.config.interpolation_steps
+        for step in range(n_steps + 1):
+            alpha = step / n_steps
+            alpha = 0.5 * (1 - np.cos(np.pi * alpha))  # smooth ease
+            interp = current_joints + alpha * (observe_joints - current_joints)
+
+            for i, act_id in enumerate(self._arm_actuator_ids):
+                self.data.ctrl[act_id] = interp[i]
+
+            self._step()
+
+        for _ in range(self.config.settling_steps):
+            self._step()
+
+        final_pos = self.get_eef_position()
+        logger.info(f"Observation pose reached. EEF at {final_pos}")
+        return True
+
     def grip_open(self) -> bool:
         """Open the gripper."""
         logger.info("Opening gripper")

@@ -83,6 +83,10 @@
                     <body name="gripper_base" pos="0 0 0.015">
                       <geom name="gripper_base_geom" type="box" size="0.03 0.03 0.015" material="gripper_mat" mass="0.5"/>
 
+                      <!-- Stereo cameras ("snake eyes") for vision -->
+                      <camera name="eye_left"  pos="0 0.02 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
+                      <camera name="eye_right" pos="0 -0.02 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
+
                       <!-- EEF site for IK target -->
                       <site name="eef_site" pos="0 0 0.065" size="0.005" rgba="1 0 0 1"/>
 
