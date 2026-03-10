@@ -275,43 +275,87 @@ class ArmController:
         target = np.array(target_pos)
         logger.info(f"Moving to position: {target_pos}")
 
-        # Solve IK
+        current_pos = self.get_eef_position()
+        distance = float(np.linalg.norm(target - current_pos))
+
+        # For moves with significant lateral (XY) component, use an L-shaped
+        # trajectory: lift up → move laterally → lower to target.  This keeps
+        # the arm's swept volume predictable and prevents collisions with props.
+        # Joint-space interpolation is fine for short/vertical moves.
+        lateral_dist = float(np.linalg.norm(target[:2] - current_pos[:2]))
+
+        if lateral_dist > 0.08:
+            return self._move_l_shaped(current_pos, target)
+        else:
+            return self._move_joint_space(target)
+
+    def _move_joint_space(self, target: np.ndarray) -> bool:
+        """Move using joint-space interpolation (good for short/vertical moves)."""
         joint_targets = self.solve_ik(target)
         if joint_targets is None:
-            logger.error(f"IK failed for target position: {target_pos}")
+            logger.error(f"IK failed for target position: {target}")
             return False
 
-        # Get current joint positions
         current_joints = np.array([self.data.qpos[idx] for idx in self._joint_qpos_indices])
 
-        # Interpolate motion
         n_steps = self.config.interpolation_steps
         for step in range(n_steps + 1):
             alpha = step / n_steps
-            # Smooth interpolation (ease in-out)
             alpha = 0.5 * (1 - np.cos(np.pi * alpha))
             interp_joints = current_joints + alpha * (joint_targets - current_joints)
 
-            # Set actuator targets
             for i, act_id in enumerate(self._arm_actuator_ids):
                 self.data.ctrl[act_id] = interp_joints[i]
 
-            # Step simulation
             self._step()
 
-        # Settle
         for _ in range(self.config.settling_steps):
             self._step()
 
-        # Check final position
         final_pos = self.get_eef_position()
         error = np.linalg.norm(final_pos - target)
         success = bool(error < self.config.position_tolerance)
         if success:
-            logger.info(f"Move completed. Final error: {error:.4f}")
+            logger.info(f"Move (joint) completed. Final error: {error:.4f}")
         else:
-            logger.warning(f"Move completed with high error: {error:.4f}")
+            logger.warning(f"Move (joint) completed with high error: {error:.4f}")
         return success
+
+    def _move_l_shaped(self, start: np.ndarray, target: np.ndarray) -> bool:
+        """Move using an L-shaped trajectory: up → lateral → down.
+
+        For large lateral moves, this prevents the arm from sweeping through
+        the workspace and hitting objects.  Each leg uses joint-space
+        interpolation (short moves are safe in joint space).
+        """
+        # Safe transit height: high enough to clear all objects
+        safe_z = max(start[2], target[2], 0.55) + 0.02
+
+        logger.info(f"L-shaped move: up to Z={safe_z:.3f}, "
+                    f"lateral to [{target[0]:.3f}, {target[1]:.3f}], "
+                    f"down to Z={target[2]:.3f}")
+
+        # Leg 1: Lift straight up at current XY
+        up_pos = np.array([start[0], start[1], safe_z])
+        if not self._move_joint_space(up_pos):
+            # If we can't lift at current XY, try moving closer to base first
+            logger.warning("L-shaped: can't lift at current XY, trying base-side lift")
+            mid_x = (start[0] + 0.15) / 2
+            mid_y = start[1] / 2
+            mid_pos = np.array([mid_x, mid_y, safe_z])
+            if not self._move_joint_space(mid_pos):
+                logger.warning("L-shaped: fallback lift also failed, trying direct")
+                return self._move_joint_space(target)
+
+        # Leg 2: Move laterally at safe height
+        lateral_pos = np.array([target[0], target[1], safe_z])
+        if not self._move_joint_space(lateral_pos):
+            logger.warning("L-shaped: lateral move failed at safe height")
+            # Try anyway
+            pass
+
+        # Leg 3: Lower to target Z
+        return self._move_joint_space(target)
 
     # Distance from EEF site to bottom of finger tips
     FINGER_CLEARANCE = 0.05  # 5cm below EEF control point
@@ -341,6 +385,18 @@ class ArmController:
             f"Place: target_top={target_top_z:.4f}, safe_z={min_safe_z:.4f}, "
             f"approach_z={approach_z:.4f}, xy=[{x:.4f}, {y:.4f}]"
         )
+
+        # 0. Safe transit: retract near arm base before lateral move.
+        # The arm's joint-space trajectory can sweep links through occupied
+        # workspace when moving between distant XY positions.  Moving to a
+        # safe position near the base first keeps the swept volume small.
+        current_pos = self.get_eef_position()
+        lateral_dist = ((current_pos[0] - x) ** 2 + (current_pos[1] - y) ** 2) ** 0.5
+        if lateral_dist > 0.10:
+            safe_transit = [0.15, 0.0, 0.55]
+            logger.info(f"Place: lateral move {lateral_dist:.3f}m — "
+                        f"routing through safe transit {safe_transit}")
+            self.move_to(safe_transit)  # best-effort; ok if slightly off
 
         # 1. Move above target at approach height
         if not self.move_to([x, y, approach_z]):
@@ -372,6 +428,17 @@ class ArmController:
 
         logger.info("Place: completed")
         return True
+
+    def retract_to_safe(self) -> bool:
+        """Retract the arm to a safe transit position near the base.
+
+        This is a reliable position that avoids sweeping through the workspace
+        and knocking over objects. Should be called between pick and place
+        operations when moving between distant XY positions.
+        """
+        safe_pos = [0.15, 0.0, 0.55]
+        logger.info(f"Retracting to safe transit position: {safe_pos}")
+        return self.move_to(safe_pos)
 
     def grip_open(self) -> bool:
         """Open the gripper."""

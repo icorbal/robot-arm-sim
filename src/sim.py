@@ -215,6 +215,11 @@ class Simulation:
                 self._sync_viewer()
                 results.append({"command": cmd_type, "success": success, "position": pos})
 
+            elif cmd_type == "retract":
+                success = self.arm.retract_to_safe()
+                self._sync_viewer()
+                results.append({"command": cmd_type, "success": success})
+
             elif cmd_type == "grip_open":
                 success = self.arm.grip_open()
                 self._sync_viewer()

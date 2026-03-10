@@ -61,4 +61,4 @@ ik:
 motion:
   interpolation_steps: 200
   settling_steps: 500
-  position_tolerance: 0.05
+  position_tolerance: 0.03
