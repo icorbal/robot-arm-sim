@@ -12,7 +12,7 @@ props:
     color: [1.0, 0.0, 0.0, 1.0]
     color_name: "red"
     size: [0.03, 0.03, 0.03]
-    position: [0.3, 0.25, 0.45]
+    position: [0.3, 0.05, 0.45]
     mass: 0.1
 
   - id: "blue_box"

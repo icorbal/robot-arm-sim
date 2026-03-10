@@ -276,15 +276,15 @@ class ArmController:
         logger.info(f"Moving to position: {target_pos}")
 
         current_pos = self.get_eef_position()
-        distance = float(np.linalg.norm(target - current_pos))
 
-        # For moves with significant lateral (XY) component, use an L-shaped
+        # For moves with ANY lateral (XY) component, use an L-shaped
         # trajectory: lift up → move laterally → lower to target.  This keeps
         # the arm's swept volume predictable and prevents collisions with props.
-        # Joint-space interpolation is fine for short/vertical moves.
+        # Joint-space interpolation is ONLY used for near-vertical moves
+        # (e.g., lowering onto an object from directly above).
         lateral_dist = float(np.linalg.norm(target[:2] - current_pos[:2]))
 
-        if lateral_dist > 0.08:
+        if lateral_dist > 0.03:
             return self._move_l_shaped(current_pos, target)
         else:
             return self._move_joint_space(target)
@@ -328,8 +328,8 @@ class ArmController:
         the workspace and hitting objects.  Each leg uses joint-space
         interpolation (short moves are safe in joint space).
         """
-        # Safe transit height: high enough to clear all objects
-        safe_z = max(start[2], target[2], 0.55) + 0.02
+        # Safe transit height: well above all objects to avoid any contact
+        safe_z = max(start[2], target[2], 0.60) + 0.02
 
         logger.info(f"L-shaped move: up to Z={safe_z:.3f}, "
                     f"lateral to [{target[0]:.3f}, {target[1]:.3f}], "
@@ -357,8 +357,9 @@ class ArmController:
         # Leg 3: Lower to target Z
         return self._move_joint_space(target)
 
-    # Distance from EEF site to bottom of finger tips
-    FINGER_CLEARANCE = 0.05  # 5cm below EEF control point
+    # Distance from EEF site to bottom of finger tips (measured from MuJoCo model:
+    # EEF site is 6.5cm from gripper_base, finger tips are 8.5cm → delta = 2cm)
+    FINGER_CLEARANCE = 0.02  # 2cm below EEF control point
 
     def place_at(self, target_pos: list[float], target_top_z: float) -> bool:
         """Smart placement: lower as close as safely possible, release, retract.
@@ -375,9 +376,9 @@ class ArmController:
             True if placement completed
         """
         # Minimum EEF Z where finger tips just clear the target surface
-        # Add 0.005m (5mm) safety margin
-        min_safe_z = target_top_z + self.FINGER_CLEARANCE + 0.005
-        approach_z = min_safe_z + 0.08  # approach from 8cm above safe height
+        # Add 0.003m (3mm) safety margin — keep release as low as possible
+        min_safe_z = target_top_z + self.FINGER_CLEARANCE + 0.003
+        approach_z = min_safe_z + 0.06  # approach from 6cm above safe height
 
         x, y = target_pos[0], target_pos[1]
 
@@ -392,8 +393,8 @@ class ArmController:
         # safe position near the base first keeps the swept volume small.
         current_pos = self.get_eef_position()
         lateral_dist = ((current_pos[0] - x) ** 2 + (current_pos[1] - y) ** 2) ** 0.5
-        if lateral_dist > 0.10:
-            safe_transit = [0.15, 0.0, 0.55]
+        if lateral_dist > 0.05:
+            safe_transit = [0.15, 0.0, 0.62]
             logger.info(f"Place: lateral move {lateral_dist:.3f}m — "
                         f"routing through safe transit {safe_transit}")
             self.move_to(safe_transit)  # best-effort; ok if slightly off
@@ -422,7 +423,10 @@ class ArmController:
         # 4. Retract upward immediately (before object settles fully)
         self.move_to([x, y, approach_z])
 
-        # 5. Let physics settle with arm out of the way
+        # 5. Retract to safe position so arm is clear of workspace
+        self.retract_to_safe()
+
+        # 6. Let physics settle with arm out of the way
         for _ in range(300):
             self._step()
 
@@ -436,7 +440,7 @@ class ArmController:
         and knocking over objects. Should be called between pick and place
         operations when moving between distant XY positions.
         """
-        safe_pos = [0.15, 0.0, 0.55]
+        safe_pos = [0.15, 0.0, 0.62]
         logger.info(f"Retracting to safe transit position: {safe_pos}")
         return self.move_to(safe_pos)
 
