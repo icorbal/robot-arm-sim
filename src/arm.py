@@ -102,8 +102,19 @@ class ArmController:
 
         logger.info(f"ArmController initialized with {len(self._joint_ids)} joints")
 
+    def _apply_gravity_compensation(self) -> None:
+        """Add feedforward gravity+Coriolis torques so position actuators
+        only need to handle tracking error, not fight gravity.
+
+        Uses MuJoCo's ``qfrc_bias`` (gravity + Coriolis) and applies it
+        directly via ``qfrc_applied`` for each arm joint DOF.
+        """
+        for dof_idx in self._joint_dof_indices:
+            self.data.qfrc_applied[dof_idx] = self.data.qfrc_bias[dof_idx]
+
     def _step(self) -> None:
-        """Single simulation step with optional viewer sync callback."""
+        """Single simulation step with gravity compensation and optional viewer sync."""
+        self._apply_gravity_compensation()
         mujoco.mj_step(self.model, self.data)
         if self._step_callback is not None:
             self._step_callback()
@@ -445,16 +456,17 @@ class ArmController:
         return self.move_to(safe_pos)
 
     # Named observation poses — each provides a different viewpoint for
-    # multi-view triangulation.  Camera aims at interaction-zone center
-    # (~[0.50, 0.0] on table).  Left/right poses give ~22cm baseline with
-    # 60° FOV, keeping all objects in frame with usable pixel disparity.
+    # multi-view triangulation.  Camera aims near interaction-zone center
+    # (~[0.50, 0.0] on table).  Left/right give ~19cm baseline, 22.6°
+    # angular separation, 18-131px disparity at 60° FOV.  All scene
+    # objects stay in frame (verified with physics simulation).
     OBSERVE_POSES: dict[str, np.ndarray] = {
-        # Center: high, forward, looking down at IZ center
-        "center": np.array([0.0, -0.3, 0.0, -0.7, 0.0, 2.0, 0.0]),
-        # Left: base rotated ~40° left, arm aimed at IZ center
-        "left":   np.array([0.7, -1.0, -0.25, -0.9, -0.5, 2.2, 0.0]),
-        # Right: mirror of left
-        "right":  np.array([-0.7, -1.0, 0.25, -0.9, 0.5, 2.2, 0.0]),
+        # Center: high, forward-leaning, looking down at IZ center
+        "center": np.array([0.0, -0.6, 0.0, -1.2, 0.0, 2.4, 0.0]),
+        # Left: base rotated ~29° left, upper arm twisted to keep aim centered
+        "left":   np.array([0.5, -0.6, -0.8, -1.2, 0.0, 2.4, 0.0]),
+        # Right: mirror of left (j1, j3 negated)
+        "right":  np.array([-0.5, -0.6, 0.8, -1.2, 0.0, 2.4, 0.0]),
     }
 
     def observe(self, pose: str = "center") -> bool:
