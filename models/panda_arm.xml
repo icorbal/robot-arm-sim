@@ -89,7 +89,7 @@
 
                       <!-- End-effector camera: centered on the gripper, looking along Z -->
                       <!-- Used with multi-pose observation (arm moves to capture different viewpoints) -->
-                      <camera name="eye" pos="0 0 0.04" xyaxes="1 0 0 0 -1 0" fovy="90"/>
+                      <camera name="eye" pos="0 0 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
 
                       <!-- EEF site for IK target -->
                       <site name="eef_site" pos="0 0 0.065" size="0.005" rgba="1 0 0 0"/>

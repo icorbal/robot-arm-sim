@@ -445,15 +445,16 @@ class ArmController:
         return self.move_to(safe_pos)
 
     # Named observation poses — each provides a different viewpoint for
-    # multi-view triangulation.  Trade-off: more rotation = larger baseline
-    # but edge objects fall out of frame.  j1=±0.5 + FOV 90° is the sweet spot.
+    # multi-view triangulation.  Camera aims at interaction-zone center
+    # (~[0.50, 0.0] on table).  Left/right poses give ~22cm baseline with
+    # 60° FOV, keeping all objects in frame with usable pixel disparity.
     OBSERVE_POSES: dict[str, np.ndarray] = {
-        # Center: high, forward, looking down
-        "center": np.array([0.0, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
-        # Left: base rotated ~29° left
-        "left":   np.array([0.5, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
-        # Right: base rotated ~29° right
-        "right":  np.array([-0.5, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
+        # Center: high, forward, looking down at IZ center
+        "center": np.array([0.0, -0.3, 0.0, -0.7, 0.0, 2.0, 0.0]),
+        # Left: base rotated ~40° left, arm aimed at IZ center
+        "left":   np.array([0.7, -1.0, -0.25, -0.9, -0.5, 2.2, 0.0]),
+        # Right: mirror of left
+        "right":  np.array([-0.7, -1.0, 0.25, -0.9, 0.5, 2.2, 0.0]),
     }
 
     def observe(self, pose: str = "center") -> bool:

@@ -97,7 +97,7 @@ class TestCameraParams:
         assert "fovy" in params
         assert "position" in params
         assert "rotation_matrix" in params
-        assert params["fovy"] == 90.0
+        assert params["fovy"] == 60.0
         assert len(params["position"]) == 3
         assert len(params["rotation_matrix"]) == 3
         assert len(params["rotation_matrix"][0]) == 3
