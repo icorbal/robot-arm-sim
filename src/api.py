@@ -67,10 +67,11 @@ def get_sim() -> Simulation:
 # --- Request/Response Models ---
 
 class Command(BaseModel):
-    type: str = Field(..., description="Command type: move_to, place, grip_open, grip_close")
+    type: str = Field(..., description="Command type: move_to, place, grip_open, grip_close, observe")
     position: list[float] | None = Field(None, description="Target position [x, y, z] for move_to/place")
     rotation: list[float] | None = Field(None, description="Target rotation [r, p, y] for move_to")
     target_top_z: float | None = Field(None, description="Top Z of the target surface for place command")
+    pose: str | None = Field(None, description="Observation pose name for observe command: center, left, right")
 
 
 class ExecuteRequest(BaseModel):
@@ -151,11 +152,25 @@ async def scene_load(request: SceneLoadRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-# --- Stereo Camera Endpoints ---
+# --- Camera Endpoints ---
+
+@app.get("/eye")
+async def eye(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
+    """Render the end-effector camera and return PNG image."""
+    sim = get_sim()
+    try:
+        png_bytes = sim.render_camera("eye", width=width, height=height)
+        return Response(content=png_bytes, media_type="image/png")
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error rendering eye: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/eye/left")
 async def eye_left(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
-    """Render left eye camera and return PNG image."""
+    """Render the left stereo camera and return PNG image."""
     sim = get_sim()
     try:
         png_bytes = sim.render_camera("eye_left", width=width, height=height)
@@ -163,13 +178,13 @@ async def eye_left(width: int = Query(640, ge=1, le=1920), height: int = Query(4
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.error(f"Error rendering left eye: {e}")
+        logger.error(f"Error rendering eye_left: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/eye/right")
 async def eye_right(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
-    """Render right eye camera and return PNG image."""
+    """Render the right stereo camera and return PNG image."""
     sim = get_sim()
     try:
         png_bytes = sim.render_camera("eye_right", width=width, height=height)
@@ -177,20 +192,158 @@ async def eye_right(width: int = Query(640, ge=1, le=1920), height: int = Query(
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
-        logger.error(f"Error rendering right eye: {e}")
+        logger.error(f"Error rendering eye_right: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/eye/params")
 async def eye_params():
-    """Return camera intrinsics and extrinsics for both stereo cameras."""
+    """Return stereo camera parameters (left + right)."""
     sim = get_sim()
     try:
-        left = sim.get_camera_params("eye_left")
-        right = sim.get_camera_params("eye_right")
-        return {"left": left, "right": right}
+        left_params = sim.get_camera_params("eye_left")
+        right_params = sim.get_camera_params("eye_right")
+        return {
+            "left": left_params,
+            "right": right_params,
+        }
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error getting camera params: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/interaction-zone/check")
+async def check_interaction_zone():
+    """Check if all props are currently within the interaction zone.
+
+    Returns ok=true if all props are in bounds, or a list of violations.
+    Used for runtime safety checks during task execution.
+    """
+    sim = get_sim()
+    try:
+        return sim.check_interaction_zone()
+    except Exception as e:
+        logger.error(f"Error checking interaction zone: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/interaction-zone")
+async def get_interaction_zone():
+    """Get the current interaction zone bounds."""
+    sim = get_sim()
+    iz = sim.scene_config.interaction_zone
+    return {
+        "interaction_zone": iz,
+        "workspace_bounds": sim.scene_config.workspace_bounds,
+        "surface_height": sim.scene_config.surface_height,
+    }
+
+
+@app.post("/interaction-zone")
+async def set_interaction_zone(bounds: list[float] = None):
+    """Set or clear the interaction zone.
+
+    Body: [x_min, x_max, y_min, y_max] or null to clear.
+    Note: requires scene reload to visualize the rectangle.
+    """
+    sim = get_sim()
+    sim.scene_config.interaction_zone = bounds
+    return {"interaction_zone": bounds, "note": "Call /scene/reset to see visual update"}
+
+
+@app.get("/snapshot")
+async def snapshot(
+    width: int = Query(1024, ge=1, le=1920),
+    height: int = Query(768, ge=1, le=1080),
+):
+    """On-demand stereo perception snapshot.
+
+    Captures stereo images and camera params at the CURRENT arm position
+    (does NOT move the arm to observe pose). For mid-task situation assessment.
+
+    Returns base64-encoded images and camera parameters.
+    """
+    import base64 as b64mod
+
+    sim = get_sim()
+    try:
+        img_left = sim.render_camera("eye_left", width=width, height=height)
+        img_right = sim.render_camera("eye_right", width=width, height=height)
+        cam_left = sim.get_camera_params("eye_left")
+        cam_right = sim.get_camera_params("eye_right")
+
+        # Also check interaction zone while we're at it
+        iz_check = sim.check_interaction_zone()
+
+        return {
+            "left_image_b64": b64mod.b64encode(img_left).decode("ascii"),
+            "right_image_b64": b64mod.b64encode(img_right).decode("ascii"),
+            "camera": {
+                "left": cam_left,
+                "right": cam_right,
+            },
+            "width": width,
+            "height": height,
+            "interaction_zone_check": iz_check,
+            "scene_state": sim.get_scene_state(),
+        }
+    except Exception as e:
+        logger.error(f"Error taking snapshot: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ObserveMultiRequest(BaseModel):
+    poses: list[str] = Field(
+        default=["center", "left", "right"],
+        description="List of observation pose names to visit.",
+    )
+    width: int = Field(640, ge=1, le=1920)
+    height: int = Field(480, ge=1, le=1080)
+
+
+@app.post("/observe")
+async def observe_multi(request: ObserveMultiRequest):
+    """Multi-view observation: visit each pose, capture image + camera params.
+
+    Returns a list of views, each with base64-encoded PNG image and camera
+    parameters (intrinsics + extrinsics at that pose).
+    """
+    import base64
+
+    sim = get_sim()
+    views = []
+    try:
+        for pose_name in request.poses:
+            # Move to observation pose
+            success = sim.arm.observe(pose=pose_name)
+            if not success:
+                views.append({
+                    "pose": pose_name,
+                    "success": False,
+                    "error": f"Failed to reach pose '{pose_name}'",
+                })
+                continue
+
+            # Settle physics
+            for _ in range(sim.arm.config.settling_steps):
+                sim.arm._step()
+
+            # Capture image
+            png_bytes = sim.render_camera("eye", width=request.width, height=request.height)
+
+            # Get camera params (extrinsics change with each pose)
+            cam_params = sim.get_camera_params("eye")
+
+            views.append({
+                "pose": pose_name,
+                "success": True,
+                "image_b64": base64.b64encode(png_bytes).decode("ascii"),
+                "camera": cam_params,
+            })
+
+        return {"views": views}
+    except Exception as e:
+        logger.error(f"Error in observe_multi: {e}")
         raise HTTPException(status_code=500, detail=str(e))

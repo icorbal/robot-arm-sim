@@ -33,6 +33,7 @@ class SceneConfig:
     workspace_bounds: list[float]
     surface_height: float
     props: list[Prop]
+    interaction_zone: list[float] | None = None  # [x_min, x_max, y_min, y_max]
 
 
 def load_scene_config(path: str | Path) -> SceneConfig:
@@ -55,12 +56,14 @@ def load_scene_config(path: str | Path) -> SceneConfig:
         ))
 
     ws = data.get("workspace", {})
+    iz = ws.get("interaction_zone", None)  # [x_min, x_max, y_min, y_max]
     return SceneConfig(
         name=data.get("scene", {}).get("name", "unnamed"),
         description=data.get("scene", {}).get("description", ""),
         workspace_bounds=ws.get("bounds", [0.1, 0.9, -0.4, 0.4]),
         surface_height=ws.get("surface_height", 0.42),
         props=props,
+        interaction_zone=iz,
     )
 
 
@@ -76,6 +79,85 @@ def _euler_to_quat(euler: list[float]) -> list[float]:
         cr * sp * cy + sr * cp * sy,  # y
         cr * cp * sy - sr * sp * cy,  # z
     ]
+
+
+def generate_interaction_zone_xml(bounds: list[float], surface_height: float) -> str:
+    """Generate MJCF XML for the interaction zone rectangle on the table.
+
+    Args:
+        bounds: [x_min, x_max, y_min, y_max] of the interaction zone.
+        surface_height: Z height of the table surface.
+
+    Returns:
+        MJCF XML snippet with 4 thin box geoms forming a visible rectangle.
+    """
+    x_min, x_max, y_min, y_max = bounds
+    cx = (x_min + x_max) / 2
+    cy = (y_min + y_max) / 2
+    hx = (x_max - x_min) / 2
+    hy = (y_max - y_min) / 2
+    z = surface_height + 0.001  # just above table
+    line_w = 0.003  # line width (3mm)
+    line_h = 0.001  # line height (1mm)
+    rgba = "0.2 0.8 0.2 0.6"  # semi-transparent green
+
+    lines = [
+        f'    <!-- Interaction zone boundary -->',
+        # Bottom edge (y_min)
+        f'    <geom name="iz_edge_bottom" type="box" '
+        f'pos="{cx:.4f} {y_min:.4f} {z:.4f}" '
+        f'size="{hx:.4f} {line_w:.4f} {line_h:.4f}" '
+        f'rgba="{rgba}" contype="0" conaffinity="0" group="2"/>',
+        # Top edge (y_max)
+        f'    <geom name="iz_edge_top" type="box" '
+        f'pos="{cx:.4f} {y_max:.4f} {z:.4f}" '
+        f'size="{hx:.4f} {line_w:.4f} {line_h:.4f}" '
+        f'rgba="{rgba}" contype="0" conaffinity="0" group="2"/>',
+        # Left edge (x_min)
+        f'    <geom name="iz_edge_left" type="box" '
+        f'pos="{x_min:.4f} {cy:.4f} {z:.4f}" '
+        f'size="{line_w:.4f} {hy:.4f} {line_h:.4f}" '
+        f'rgba="{rgba}" contype="0" conaffinity="0" group="2"/>',
+        # Right edge (x_max)
+        f'    <geom name="iz_edge_right" type="box" '
+        f'pos="{x_max:.4f} {cy:.4f} {z:.4f}" '
+        f'size="{line_w:.4f} {hy:.4f} {line_h:.4f}" '
+        f'rgba="{rgba}" contype="0" conaffinity="0" group="2"/>',
+        # Corner markers (small cubes)
+        f'    <geom name="iz_corner_bl" type="box" '
+        f'pos="{x_min:.4f} {y_min:.4f} {z:.4f}" '
+        f'size="0.006 0.006 0.002" rgba="0.0 1.0 0.0 0.8" contype="0" conaffinity="0" group="2"/>',
+        f'    <geom name="iz_corner_br" type="box" '
+        f'pos="{x_max:.4f} {y_min:.4f} {z:.4f}" '
+        f'size="0.006 0.006 0.002" rgba="0.0 1.0 0.0 0.8" contype="0" conaffinity="0" group="2"/>',
+        f'    <geom name="iz_corner_tl" type="box" '
+        f'pos="{x_min:.4f} {y_max:.4f} {z:.4f}" '
+        f'size="0.006 0.006 0.002" rgba="0.0 1.0 0.0 0.8" contype="0" conaffinity="0" group="2"/>',
+        f'    <geom name="iz_corner_tr" type="box" '
+        f'pos="{x_max:.4f} {y_max:.4f} {z:.4f}" '
+        f'size="0.006 0.006 0.002" rgba="0.0 1.0 0.0 0.8" contype="0" conaffinity="0" group="2"/>',
+    ]
+    return "\n".join(lines)
+
+
+def validate_props_in_bounds(props: list['Prop'], bounds: list[float]) -> list[dict]:
+    """Check if all props are within the interaction zone.
+
+    Returns list of violations (empty = all good).
+    """
+    x_min, x_max, y_min, y_max = bounds
+    violations = []
+    for prop in props:
+        px, py = prop.position[0], prop.position[1]
+        if not (x_min <= px <= x_max and y_min <= py <= y_max):
+            violations.append({
+                "id": prop.id,
+                "position": [px, py],
+                "bounds": bounds,
+                "reason": f"Object at ({px:.4f}, {py:.4f}) is outside interaction zone "
+                          f"[{x_min:.4f}..{x_max:.4f}, {y_min:.4f}..{y_max:.4f}]",
+            })
+    return violations
 
 
 def generate_props_xml(props: list[Prop]) -> str:
@@ -118,17 +200,34 @@ def generate_props_xml(props: list[Prop]) -> str:
     return "\n".join(lines)
 
 
-def build_model_xml(base_xml_path: str | Path, props: list[Prop]) -> str:
-    """Build complete MJCF XML by inserting props into the base model."""
+def build_model_xml(
+    base_xml_path: str | Path,
+    props: list[Prop],
+    interaction_zone: list[float] | None = None,
+    surface_height: float = 0.42,
+) -> str:
+    """Build complete MJCF XML by inserting props and interaction zone into the base model.
+
+    Args:
+        base_xml_path: Path to the base MJCF XML template.
+        props: List of scene props to inject.
+        interaction_zone: Optional [x_min, x_max, y_min, y_max] bounds to visualize.
+        surface_height: Table surface Z height.
+    """
     base_xml_path = Path(base_xml_path)
     with open(base_xml_path) as f:
         xml_content = f.read()
 
     props_xml = generate_props_xml(props)
-    # Replace the marker with actual props
+
+    iz_xml = ""
+    if interaction_zone:
+        iz_xml = "\n" + generate_interaction_zone_xml(interaction_zone, surface_height)
+
+    # Replace the marker with actual props + interaction zone
     xml_content = xml_content.replace(
         "<!-- PROPS_MARKER -->",
-        f"<!-- Dynamic props -->\n{props_xml}"
+        f"<!-- Dynamic props -->\n{props_xml}{iz_xml}"
     )
 
     return xml_content

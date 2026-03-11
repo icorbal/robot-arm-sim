@@ -1,6 +1,10 @@
 <mujoco model="panda_arm">
   <compiler angle="radian" meshdir="." autolimits="true"/>
 
+  <visual>
+    <global offwidth="1920" offheight="1080"/>
+  </visual>
+
   <option timestep="0.002" gravity="0 0 -9.81" integrator="implicit">
     <flag contact="enable"/>
   </option>
@@ -83,25 +87,28 @@
                     <body name="gripper_base" pos="0 0 0.015">
                       <geom name="gripper_base_geom" type="box" size="0.03 0.03 0.015" material="gripper_mat" mass="0.5"/>
 
-                      <!-- Stereo cameras ("snake eyes") for vision -->
-                      <camera name="eye_left"  pos="0 0.02 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
-                      <camera name="eye_right" pos="0 -0.02 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
+                      <!-- Stereo "snake eyes" cameras on the gripper -->
+                      <!-- Baseline: 20cm along local Y (±0.10), looking along gripper Z -->
+                      <camera name="eye_left"  pos="0 -0.10 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
+                      <camera name="eye_right" pos="0  0.10 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
+                      <!-- Legacy single eye (centered, for backward compat / multi-view) -->
+                      <camera name="eye" pos="0 0 0.04" xyaxes="1 0 0 0 -1 0" fovy="90"/>
 
                       <!-- EEF site for IK target -->
-                      <site name="eef_site" pos="0 0 0.065" size="0.005" rgba="1 0 0 1"/>
+                      <site name="eef_site" pos="0 0 0.065" size="0.005" rgba="1 0 0 0"/>
 
                       <!-- Left finger -->
                       <body name="left_finger" pos="0 0 0.03">
                         <joint name="finger_joint_left" type="slide" axis="0 1 0" range="0 0.04"/>
                         <geom name="left_finger_geom" type="box" size="0.01 0.005 0.035" pos="0 0.005 0.02" material="gripper_mat" mass="0.1"/>
-                        <site name="left_finger_tip" pos="0 0.005 0.055" size="0.003" rgba="0 1 0 0.5"/>
+                        <site name="left_finger_tip" pos="0 0.005 0.055" size="0.003" rgba="0 1 0 0"/>
                       </body>
 
                       <!-- Right finger -->
                       <body name="right_finger" pos="0 0 0.03">
                         <joint name="finger_joint_right" type="slide" axis="0 -1 0" range="0 0.04"/>
                         <geom name="right_finger_geom" type="box" size="0.01 0.005 0.035" pos="0 -0.005 0.02" material="gripper_mat" mass="0.1"/>
-                        <site name="right_finger_tip" pos="0 -0.005 0.055" size="0.003" rgba="0 1 0 0.5"/>
+                        <site name="right_finger_tip" pos="0 -0.005 0.055" size="0.003" rgba="0 1 0 0"/>
                       </body>
 
                     </body>

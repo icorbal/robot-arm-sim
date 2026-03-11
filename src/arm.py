@@ -444,27 +444,38 @@ class ArmController:
         logger.info(f"Retracting to safe transit position: {safe_pos}")
         return self.move_to(safe_pos)
 
-    def observe(self) -> bool:
-        """Move arm to an observation pose looking down at the workspace.
+    # Named observation poses — each provides a different viewpoint for
+    # multi-view triangulation.  Trade-off: more rotation = larger baseline
+    # but edge objects fall out of frame.  j1=±0.5 + FOV 90° is the sweet spot.
+    OBSERVE_POSES: dict[str, np.ndarray] = {
+        # Center: high, forward, looking down
+        "center": np.array([0.0, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
+        # Left: base rotated ~29° left
+        "left":   np.array([0.5, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
+        # Right: base rotated ~29° right
+        "right":  np.array([-0.5, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0]),
+    }
 
-        The arm moves to a high, centered position with the wrist tilted so
-        the end-effector cameras point downward at the table. This covers
-        the full workspace (X:[0.1, 0.9], Y:[-0.4, 0.4]).
+    def observe(self, pose: str = "center") -> bool:
+        """Move arm to a named observation pose looking down at the workspace.
+
+        The arm moves to a high position with the wrist tilted so the
+        end-effector camera points downward at the table.
+
+        Args:
+            pose: One of "center", "left", "right" (or "all" handled by
+                  observe_multi).  Default "center" for backward compat.
 
         Returns:
             True if the observation pose was reached successfully.
         """
-        # Joint configuration for observation pose:
-        # - Joint 1 (base rotation): ~0 → pointing forward
-        # - Joint 2 (shoulder): ~-0.3 → slightly bent back to get height
-        # - Joint 3 (elbow rotation): 0
-        # - Joint 4 (elbow bend): ~-1.5 → moderate bend
-        # - Joint 5 (wrist rotation): 0
-        # - Joint 6 (wrist bend): ~2.0 → tilted to look down
-        # - Joint 7 (flange rotation): 0
-        observe_joints = np.array([0.0, -0.35, 0.0, -1.2, 0.0, 2.4, 0.0])
+        if pose not in self.OBSERVE_POSES:
+            logger.error(f"Unknown observe pose: {pose}")
+            return False
 
-        logger.info("Moving to observation pose")
+        observe_joints = self.OBSERVE_POSES[pose]
+
+        logger.info(f"Moving to observation pose '{pose}'")
 
         current_joints = np.array([self.data.qpos[idx] for idx in self._joint_qpos_indices])
 
@@ -483,7 +494,7 @@ class ArmController:
             self._step()
 
         final_pos = self.get_eef_position()
-        logger.info(f"Observation pose reached. EEF at {final_pos}")
+        logger.info(f"Observation pose '{pose}' reached. EEF at {final_pos}")
         return True
 
     def grip_open(self) -> bool:

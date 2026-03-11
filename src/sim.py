@@ -24,6 +24,7 @@ from .scene import (
     build_model_xml,
     get_prop_state,
     load_scene_config,
+    validate_props_in_bounds,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,8 +60,13 @@ class Simulation:
 
         logger.info(f"Building model from {model_path} with {len(self.scene_config.props)} props")
 
-        # Build XML with props injected
-        xml_string = build_model_xml(model_path, self.scene_config.props)
+        # Build XML with props and interaction zone injected
+        xml_string = build_model_xml(
+            model_path,
+            self.scene_config.props,
+            interaction_zone=self.scene_config.interaction_zone,
+            surface_height=self.scene_config.surface_height,
+        )
 
         # Load into MuJoCo
         self.model = mujoco.MjModel.from_xml_string(xml_string)
@@ -160,7 +166,11 @@ class Simulation:
         return self.get_scene_state()
 
     def load_scene(self, scene_data: dict) -> dict:
-        """Load a new scene from config data (not file)."""
+        """Load a new scene from config data (not file).
+
+        If an interaction_zone is defined, validates that all props are within bounds.
+        Raises ValueError if any prop is outside the interaction zone.
+        """
         logger.info("Loading new scene")
         props = []
         for p in scene_data.get("props", []):
@@ -175,12 +185,24 @@ class Simulation:
             ))
 
         ws = scene_data.get("workspace", {})
+        iz = ws.get("interaction_zone", self.scene_config.interaction_zone)
+
+        # Validate props against interaction zone
+        if iz:
+            violations = validate_props_in_bounds(props, iz)
+            if violations:
+                msgs = [v["reason"] for v in violations]
+                raise ValueError(
+                    f"Props outside interaction zone: {'; '.join(msgs)}"
+                )
+
         self.scene_config = SceneConfig(
             name=scene_data.get("name", "custom"),
             description=scene_data.get("description", ""),
             workspace_bounds=ws.get("bounds", self.scene_config.workspace_bounds),
             surface_height=ws.get("surface_height", self.scene_config.surface_height),
             props=props,
+            interaction_zone=iz,
         )
         self._init_simulation()
         self._sync_viewer()
@@ -238,9 +260,10 @@ class Simulation:
                 results.append({"command": cmd_type, "success": success})
 
             elif cmd_type == "observe":
-                success = self.arm.observe()
+                pose = cmd.get("pose", "center")
+                success = self.arm.observe(pose=pose)
                 self._sync_viewer()
-                results.append({"command": cmd_type, "success": success})
+                results.append({"command": cmd_type, "pose": pose, "success": success})
 
             else:
                 results.append({"command": cmd_type, "success": False, "error": f"Unknown command: {cmd_type}"})
@@ -259,7 +282,7 @@ class Simulation:
         for prop in self.scene_config.props:
             props_state.append(get_prop_state(self.model, self.data, prop))
 
-        return {
+        result = {
             "arm": arm_state,
             "props": props_state,
             "workspace": {
@@ -267,6 +290,9 @@ class Simulation:
                 "surface_height": self.scene_config.surface_height,
             },
         }
+        if self.scene_config.interaction_zone:
+            result["workspace"]["interaction_zone"] = self.scene_config.interaction_zone
+        return result
 
     def _get_renderer(self, width: int, height: int) -> mujoco.Renderer:
         """Get or create a cached renderer for the given resolution."""
@@ -325,6 +351,35 @@ class Simulation:
             "fovy": fovy,
             "position": pos,
             "rotation_matrix": rot_mat,
+        }
+
+    def check_interaction_zone(self) -> dict:
+        """Check if all props are within the interaction zone.
+
+        Returns:
+            Dict with 'ok' bool and 'violations' list.
+        """
+        iz = self.scene_config.interaction_zone
+        if not iz:
+            return {"ok": True, "violations": [], "interaction_zone": None}
+
+        x_min, x_max, y_min, y_max = iz
+        violations = []
+        for prop in self.scene_config.props:
+            state = get_prop_state(self.model, self.data, prop)
+            px, py = state["pos"][0], state["pos"][1]
+            if not (x_min <= px <= x_max and y_min <= py <= y_max):
+                violations.append({
+                    "id": prop.id,
+                    "position": state["pos"],
+                    "reason": f"Object '{prop.id}' at ({px:.4f}, {py:.4f}) is outside "
+                              f"interaction zone [{x_min:.4f}..{x_max:.4f}, {y_min:.4f}..{y_max:.4f}]",
+                })
+
+        return {
+            "ok": len(violations) == 0,
+            "violations": violations,
+            "interaction_zone": iz,
         }
 
     def step(self, n: int = 1) -> None:
