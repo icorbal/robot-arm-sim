@@ -6,6 +6,8 @@ MuJoCo-based 7-DOF robot arm simulator with a REST API. Part of the Robot Arm pr
 
 Simulates a Franka Panda-like arm with a parallel-jaw gripper on a tabletop workspace. Handles inverse kinematics, physics simulation, scene management, and camera rendering. Exposes a REST API for external control.
 
+> **Prompt:** *"Put the red box on top of the blue box"*
+
 ![RASim — red box on blue box](docs/resources/robot-arm-sim-sample.gif)
 
 ## Quick Start
