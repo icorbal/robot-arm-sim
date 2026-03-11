@@ -5,7 +5,7 @@ scene:
 workspace:
   bounds: [0.1, 0.9, -0.4, 0.4]
   surface_height: 0.42
-  # Interaction zone: region visible by BOTH stereo cameras AND reachable by arm
+  # Interaction zone: region visible from observation poses AND reachable by arm
   # Computed from camera frustum intersection with 2cm safety margin
   interaction_zone: [0.13, 0.88, -0.30, 0.30]
 

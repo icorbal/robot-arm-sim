@@ -307,7 +307,7 @@ class Simulation:
         """Render a camera view and return PNG bytes.
 
         Args:
-            camera_name: Name of the camera in the MuJoCo model (e.g. "eye_left").
+            camera_name: Name of the camera in the MuJoCo model (e.g. "eye").
             width: Image width in pixels.
             height: Image height in pixels.
 

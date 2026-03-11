@@ -168,45 +168,13 @@ async def eye(width: int = Query(640, ge=1, le=1920), height: int = Query(480, g
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/eye/left")
-async def eye_left(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
-    """Render the left stereo camera and return PNG image."""
-    sim = get_sim()
-    try:
-        png_bytes = sim.render_camera("eye_left", width=width, height=height)
-        return Response(content=png_bytes, media_type="image/png")
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error rendering eye_left: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@app.get("/eye/right")
-async def eye_right(width: int = Query(640, ge=1, le=1920), height: int = Query(480, ge=1, le=1080)):
-    """Render the right stereo camera and return PNG image."""
-    sim = get_sim()
-    try:
-        png_bytes = sim.render_camera("eye_right", width=width, height=height)
-        return Response(content=png_bytes, media_type="image/png")
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        logger.error(f"Error rendering eye_right: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @app.get("/eye/params")
 async def eye_params():
-    """Return stereo camera parameters (left + right)."""
+    """Return camera parameters (intrinsics + extrinsics) for the end-effector camera."""
     sim = get_sim()
     try:
-        left_params = sim.get_camera_params("eye_left")
-        right_params = sim.get_camera_params("eye_right")
-        return {
-            "left": left_params,
-            "right": right_params,
-        }
+        params = sim.get_camera_params("eye")
+        return params
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -258,32 +226,26 @@ async def snapshot(
     width: int = Query(1024, ge=1, le=1920),
     height: int = Query(768, ge=1, le=1080),
 ):
-    """On-demand stereo perception snapshot.
+    """On-demand perception snapshot.
 
-    Captures stereo images and camera params at the CURRENT arm position
+    Captures an image and camera params at the CURRENT arm position
     (does NOT move the arm to observe pose). For mid-task situation assessment.
 
-    Returns base64-encoded images and camera parameters.
+    Returns base64-encoded image and camera parameters.
     """
     import base64 as b64mod
 
     sim = get_sim()
     try:
-        img_left = sim.render_camera("eye_left", width=width, height=height)
-        img_right = sim.render_camera("eye_right", width=width, height=height)
-        cam_left = sim.get_camera_params("eye_left")
-        cam_right = sim.get_camera_params("eye_right")
+        img = sim.render_camera("eye", width=width, height=height)
+        cam_params = sim.get_camera_params("eye")
 
         # Also check interaction zone while we're at it
         iz_check = sim.check_interaction_zone()
 
         return {
-            "left_image_b64": b64mod.b64encode(img_left).decode("ascii"),
-            "right_image_b64": b64mod.b64encode(img_right).decode("ascii"),
-            "camera": {
-                "left": cam_left,
-                "right": cam_right,
-            },
+            "image_b64": b64mod.b64encode(img).decode("ascii"),
+            "camera": cam_params,
             "width": width,
             "height": height,
             "interaction_zone_check": iz_check,

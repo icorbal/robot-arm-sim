@@ -4,11 +4,11 @@ MuJoCo-based 7-DOF robot arm simulator with a REST API. Part of the Robot Arm pr
 
 ## Overview
 
-Simulates a Franka Panda-like arm with a parallel-jaw gripper on a tabletop workspace. Handles inverse kinematics, physics simulation, scene management, and stereo camera rendering. Exposes a REST API for external control.
+Simulates a Franka Panda-like arm with a parallel-jaw gripper on a tabletop workspace. Handles inverse kinematics, physics simulation, scene management, and camera rendering. Exposes a REST API for external control.
 
 **Stages:**
 - **1a:** Simulation + scene state API (complete)
-- **1b:** Stereo camera vision — two "snake eye" cameras on the gripper for 3D perception (current)
+- **1b:** Multi-pose camera vision — single end-effector camera with observation poses for 3D perception (current)
 
 ## Quick Start
 
@@ -56,14 +56,14 @@ Default: `http://localhost:8100`
 | POST | `/scene/reset` | Reset to initial scene config |
 | POST | `/scene/load` | Load a new scene dynamically |
 
-### Stereo Camera Endpoints
+### Camera Endpoints
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/eye/left` | Left camera PNG (query: `width`, `height`) |
-| GET | `/eye/right` | Right camera PNG |
-| GET | `/eye/params` | Camera intrinsics + extrinsics (both cameras) |
-| GET | `/eye` | Legacy single center camera |
+| GET | `/eye` | End-effector camera PNG (query: `width`, `height`) |
+| GET | `/eye/params` | Camera intrinsics + extrinsics |
+| GET | `/snapshot` | On-demand capture at current arm position (no movement). Returns base64 image + camera params + scene state + IZ check |
+| POST | `/observe` | Multi-pose observation: visit multiple poses, capture image + camera params at each |
 
 ### Interaction Zone Endpoints
 
@@ -72,13 +72,6 @@ Default: `http://localhost:8100`
 | GET | `/interaction-zone` | Current zone bounds |
 | GET | `/interaction-zone/check` | Runtime check — are all props inside? |
 | POST | `/interaction-zone` | Set/clear zone bounds |
-
-### Perception Endpoints
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/snapshot` | On-demand stereo capture at current arm position (no movement). Returns base64 images + camera params + scene state + IZ check |
-| POST | `/observe` | Multi-view observation: visit multiple poses, capture image + camera params at each |
 
 ### Command Types (POST /execute)
 
@@ -93,22 +86,23 @@ Default: `http://localhost:8100`
 ]}
 ```
 
-## Stereo Camera System
+## Camera System
 
-Two cameras ("snake eyes") mounted on the gripper base:
+A single camera mounted on the gripper base:
 
 | Property | Value |
 |----------|-------|
-| Baseline | 20cm (±0.10m along gripper Y) |
-| FOV | 60° vertical |
+| FOV | 90° vertical |
 | Default render | 1024×768 |
-| Disparity axis | Vertical (v-coordinate) |
+| Position | Centered on gripper base |
 
-The cameras provide the raw imagery for RAServ's LLM-based perception pipeline. Objects shift vertically between left/right views due to the vertical baseline.
+For 3D perception, the arm moves to different **observation poses** (left, right, center) to capture the scene from multiple viewpoints. This provides a wide angular baseline (~58°) for triangulation — much more robust than a fixed narrow-baseline stereo setup.
+
+RAServ's perception pipeline uses the `/observe` endpoint to capture multi-pose images, then triangulates object positions from the correspondences.
 
 ## Interaction Zone
 
-A visible green rectangle on the table surface defines the safe interaction area — the region visible by **both** stereo cameras **and** reachable by the arm.
+A visible green rectangle on the table surface defines the safe interaction area — the region visible from the observation poses **and** reachable by the arm.
 
 - Default bounds: `[0.13, 0.88, -0.30, 0.30]` (x_min, x_max, y_min, y_max)
 - Computed from camera frustum intersection with 2cm safety margin
@@ -151,12 +145,12 @@ props:
 ```
 robot-arm-sim/
 ├── src/
-│   ├── sim.py       # Simulation engine — lifecycle, cameras, snapshots, IZ checks
+│   ├── sim.py       # Simulation engine — lifecycle, camera, snapshots, IZ checks
 │   ├── arm.py       # Arm controller — Jacobian IK, L-shaped motion, observe poses
 │   ├── scene.py     # Scene management — MJCF generation, interaction zone visualization
 │   └── api.py       # FastAPI REST endpoints
 ├── models/
-│   └── panda_arm.xml  # MuJoCo MJCF model (arm + gripper + stereo cameras + table)
+│   └── panda_arm.xml  # MuJoCo MJCF model (arm + gripper + camera + table)
 ├── configs/
 │   ├── panda.yaml     # Arm config (joints, IK, motion)
 │   └── scenes/
@@ -172,7 +166,7 @@ robot-arm-sim/
 - **L-shaped trajectories** — Lateral moves >3cm lift to safe height first
 - **Safe transit** — Mandatory retract after every placement
 - **Damped Jacobian IK** — Position primary, orientation as nullspace bias
-- **Observation poses** — center, left, right for multi-view perception
+- **Observation poses** — center, left, right for multi-pose perception
 
 ## License
 

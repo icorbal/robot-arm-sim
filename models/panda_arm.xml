@@ -87,11 +87,8 @@
                     <body name="gripper_base" pos="0 0 0.015">
                       <geom name="gripper_base_geom" type="box" size="0.03 0.03 0.015" material="gripper_mat" mass="0.5"/>
 
-                      <!-- Stereo "snake eyes" cameras on the gripper -->
-                      <!-- Baseline: 20cm along local Y (±0.10), looking along gripper Z -->
-                      <camera name="eye_left"  pos="0 -0.10 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
-                      <camera name="eye_right" pos="0  0.10 0.04" xyaxes="1 0 0 0 -1 0" fovy="60"/>
-                      <!-- Legacy single eye (centered, for backward compat / multi-view) -->
+                      <!-- End-effector camera: centered on the gripper, looking along Z -->
+                      <!-- Used with multi-pose observation (arm moves to capture different viewpoints) -->
                       <camera name="eye" pos="0 0 0.04" xyaxes="1 0 0 0 -1 0" fovy="90"/>
 
                       <!-- EEF site for IK target -->

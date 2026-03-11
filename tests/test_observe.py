@@ -1,5 +1,6 @@
-"""Tests for the observation pose and camera rendering."""
+"""Tests for the observation poses and camera rendering."""
 
+import numpy as np
 import pytest
 
 from src.sim import Simulation
@@ -20,11 +21,21 @@ def sim():
 
 
 class TestObserve:
-    """Test observation pose."""
+    """Test observation poses."""
 
-    def test_observe_succeeds(self, sim: Simulation):
-        """Arm should successfully move to observation pose."""
+    def test_observe_center_succeeds(self, sim: Simulation):
+        """Arm should successfully move to center observation pose."""
         result = sim.execute_commands([{"type": "observe"}])
+        assert result["results"][0]["success"] is True
+
+    def test_observe_left_succeeds(self, sim: Simulation):
+        """Arm should successfully move to left observation pose."""
+        result = sim.execute_commands([{"type": "observe", "pose": "left"}])
+        assert result["results"][0]["success"] is True
+
+    def test_observe_right_succeeds(self, sim: Simulation):
+        """Arm should successfully move to right observation pose."""
+        result = sim.execute_commands([{"type": "observe", "pose": "right"}])
         assert result["results"][0]["success"] is True
 
     def test_observe_eef_position(self, sim: Simulation):
@@ -35,23 +46,40 @@ class TestObserve:
         # Should be well above the table surface (0.42)
         assert eef_z > 0.55, f"EEF Z={eef_z} too low for observation"
 
+    def test_observe_poses_differ(self, sim: Simulation):
+        """Left and right observation poses should produce different camera positions."""
+        sim.execute_commands([{"type": "observe", "pose": "left"}])
+        left_params = sim.get_camera_params("eye")
+        left_pos = np.array(left_params["position"])
+
+        sim.execute_commands([{"type": "observe", "pose": "right"}])
+        right_params = sim.get_camera_params("eye")
+        right_pos = np.array(right_params["position"])
+
+        # Should have meaningful baseline separation
+        baseline = np.linalg.norm(left_pos - right_pos)
+        assert baseline > 0.05, (
+            f"Baseline {baseline:.3f}m too small for useful triangulation"
+        )
+
 
 class TestCameraRendering:
     """Test camera rendering."""
 
-    def test_render_left_eye(self, sim: Simulation):
-        """Should render left eye camera to PNG bytes."""
+    def test_render_eye(self, sim: Simulation):
+        """Should render the end-effector camera to PNG bytes."""
         sim.execute_commands([{"type": "observe"}])
-        png = sim.render_camera("eye_left", 320, 240)
+        png = sim.render_camera("eye", 320, 240)
         assert isinstance(png, bytes)
         assert len(png) > 100  # non-trivial PNG
         assert png[:8] == b'\x89PNG\r\n\x1a\n'  # PNG magic
 
-    def test_render_right_eye(self, sim: Simulation):
-        """Should render right eye camera to PNG bytes."""
-        png = sim.render_camera("eye_right", 320, 240)
-        assert isinstance(png, bytes)
-        assert png[:8] == b'\x89PNG\r\n\x1a\n'
+    def test_render_different_resolutions(self, sim: Simulation):
+        """Should render at different resolutions."""
+        small = sim.render_camera("eye", 160, 120)
+        large = sim.render_camera("eye", 640, 480)
+        # Larger resolution should produce more bytes
+        assert len(large) > len(small)
 
     def test_render_invalid_camera(self, sim: Simulation):
         """Should raise ValueError for unknown camera."""
@@ -64,19 +92,25 @@ class TestCameraParams:
 
     def test_get_camera_params(self, sim: Simulation):
         """Should return valid camera parameters."""
-        params = sim.get_camera_params("eye_left")
+        sim.execute_commands([{"type": "observe"}])
+        params = sim.get_camera_params("eye")
         assert "fovy" in params
         assert "position" in params
         assert "rotation_matrix" in params
-        assert params["fovy"] == 60.0
+        assert params["fovy"] == 90.0
         assert len(params["position"]) == 3
         assert len(params["rotation_matrix"]) == 3
         assert len(params["rotation_matrix"][0]) == 3
 
-    def test_stereo_baseline(self, sim: Simulation):
-        """Left and right cameras should have different Y positions (~4cm apart)."""
-        left = sim.get_camera_params("eye_left")
-        right = sim.get_camera_params("eye_right")
-        # Y-axis separation
-        dy = abs(left["position"][1] - right["position"][1])
-        assert 0.02 < dy < 0.10, f"Stereo baseline {dy}m outside expected range"
+    def test_camera_params_change_with_pose(self, sim: Simulation):
+        """Camera params should change when the arm moves to different poses."""
+        sim.execute_commands([{"type": "observe", "pose": "left"}])
+        left_params = sim.get_camera_params("eye")
+
+        sim.execute_commands([{"type": "observe", "pose": "right"}])
+        right_params = sim.get_camera_params("eye")
+
+        # Positions should differ
+        assert left_params["position"] != right_params["position"]
+        # Rotation matrices should differ
+        assert left_params["rotation_matrix"] != right_params["rotation_matrix"]
