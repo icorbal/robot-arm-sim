@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -308,4 +309,79 @@ async def observe_multi(request: ObserveMultiRequest):
         return {"views": views}
     except Exception as e:
         logger.error(f"Error in observe_multi: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class ObserveTargetedRequest(BaseModel):
+    target: list[float] = Field(
+        ...,
+        description="3D world position [x, y, z] to aim the camera at.",
+        min_length=3,
+        max_length=3,
+    )
+    width: int = Field(1024, ge=1, le=1920)
+    height: int = Field(768, ge=1, le=1080)
+
+
+@app.post("/observe/targeted")
+async def observe_targeted(request: ObserveTargetedRequest):
+    """Targeted multi-view observation: aim camera at a specific 3D point.
+
+    Computes left/right observation poses that center the camera on the
+    given target point, then captures high-resolution images from both
+    viewpoints for accurate triangulation of that specific object.
+
+    Returns two views (left, right) with images and camera parameters.
+    """
+    import base64
+
+    sim = get_sim()
+    try:
+        # Compute poses aimed at the target
+        poses = sim.arm.compute_targeted_poses(request.target)
+
+        views = []
+        for pose_name, joint_targets in poses.items():
+            # Move to the computed pose using joint-space interpolation
+            current_joints = np.array([
+                sim.data.qpos[idx] for idx in sim.arm._joint_qpos_indices
+            ])
+
+            n_steps = sim.arm.config.interpolation_steps
+            for step in range(n_steps + 1):
+                alpha = step / n_steps
+                alpha = 0.5 * (1 - np.cos(np.pi * alpha))
+                interp = current_joints + alpha * (joint_targets - current_joints)
+                for i, act_id in enumerate(sim.arm._arm_actuator_ids):
+                    sim.data.ctrl[act_id] = interp[i]
+                sim.arm._step()
+
+            # Extra settling for targeted accuracy
+            for _ in range(sim.arm.config.settling_steps):
+                sim.arm._step()
+
+            # Capture high-res image
+            png_bytes = sim.render_camera(
+                "eye", width=request.width, height=request.height
+            )
+            cam_params = sim.get_camera_params("eye")
+
+            views.append({
+                "pose": pose_name,
+                "success": True,
+                "image_b64": base64.b64encode(png_bytes).decode("ascii"),
+                "camera": cam_params,
+            })
+
+            # Update current_joints for next move
+            current_joints = joint_targets
+
+        return {
+            "target": request.target,
+            "width": request.width,
+            "height": request.height,
+            "views": views,
+        }
+    except Exception as e:
+        logger.error(f"Error in observe_targeted: {e}")
         raise HTTPException(status_code=500, detail=str(e))

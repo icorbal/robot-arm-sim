@@ -469,6 +469,59 @@ class ArmController:
         "right":  np.array([-0.5, -0.6, 0.8, -1.2, 0.0, 2.4, 0.0]),
     }
 
+    # Lateral aim sensitivity: ∆hit_y / ∆j1 ≈ 0.49 (empirically measured).
+    # Lateral baseline offset for left/right poses.
+    _J1_LATERAL_GAIN = 0.49
+    _J1_LR_OFFSET = 0.5    # j1 offset for left/right from center
+    _J3_LR_COMPENSATE = -1.6  # j3 ≈ -1.6 * j1_offset to keep aim on target
+
+    def compute_targeted_poses(
+        self, target: list[float]
+    ) -> dict[str, np.ndarray]:
+        """Compute observation poses that aim the camera at a specific 3D point.
+
+        Adjusts j1 (base rotation) so the camera look-ray passes through the
+        target's Y coordinate, then adds left/right lateral offset with j3
+        compensation to create a triangulation baseline while keeping the
+        target centered in frame.
+
+        Args:
+            target: [x, y, z] world position to aim at.
+
+        Returns:
+            Dict with 'left' and 'right' joint arrays.
+        """
+        target_y = target[1]
+
+        # Base j1 to aim at target_y
+        j1_center = target_y / self._J1_LATERAL_GAIN
+
+        # Left/right: offset j1 for baseline, compensate with j3
+        j1_left = j1_center + self._J1_LR_OFFSET
+        j3_left = self._J3_LR_COMPENSATE * self._J1_LR_OFFSET  # -0.8
+
+        j1_right = j1_center - self._J1_LR_OFFSET
+        j3_right = -self._J3_LR_COMPENSATE * self._J1_LR_OFFSET  # +0.8
+
+        # Base pose template (j2, j4, j5, j6, j7 stay fixed)
+        base = self.OBSERVE_POSES["center"].copy()
+
+        left = base.copy()
+        left[0] = j1_left
+        left[2] = j3_left
+
+        right = base.copy()
+        right[0] = j1_right
+        right[2] = j3_right
+
+        logger.info(
+            f"Targeted poses for [{target[0]:.3f}, {target[1]:.3f}, "
+            f"{target[2]:.3f}]: j1_center={j1_center:.3f}, "
+            f"j1_left={j1_left:.3f}, j1_right={j1_right:.3f}"
+        )
+
+        return {"left": left, "right": right}
+
     def observe(self, pose: str = "center") -> bool:
         """Move arm to a named observation pose looking down at the workspace.
 
