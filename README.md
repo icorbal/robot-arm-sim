@@ -6,10 +6,6 @@ MuJoCo-based 7-DOF robot arm simulator with a REST API. Part of the Robot Arm pr
 
 Simulates a Franka Panda-like arm with a parallel-jaw gripper on a tabletop workspace. Handles inverse kinematics, physics simulation, scene management, and camera rendering. Exposes a REST API for external control.
 
-**Stages:**
-- **1a:** Simulation + scene state API (complete)
-- **1b:** Multi-pose camera vision — single end-effector camera with observation poses for 3D perception (current)
-
 ## Quick Start
 
 ```bash
@@ -62,8 +58,9 @@ Default: `http://localhost:8100`
 |--------|------|-------------|
 | GET | `/eye` | End-effector camera PNG (query: `width`, `height`) |
 | GET | `/eye/params` | Camera intrinsics + extrinsics |
-| GET | `/snapshot` | On-demand capture at current arm position (no movement). Returns base64 image + camera params + scene state + IZ check |
-| POST | `/observe` | Multi-pose observation: visit multiple poses, capture image + camera params at each |
+| GET | `/snapshot` | On-demand capture at current position (no movement) |
+| POST | `/observe` | Multi-pose observation: visit named poses, capture image + camera params at each |
+| POST | `/observe/targeted` | Targeted observation: aim camera at a specific 3D point, capture left/right high-res views |
 
 ### Interaction Zone Endpoints
 
@@ -86,26 +83,68 @@ Default: `http://localhost:8100`
 ]}
 ```
 
+### POST /observe
+
+Standard multi-pose observation. Arm moves to each named pose and captures an image.
+
+```bash
+curl -X POST http://localhost:8100/observe \
+  -H "Content-Type: application/json" \
+  -d '{"poses": ["left", "right"], "width": 640, "height": 480}'
+```
+
+### POST /observe/targeted
+
+Targeted observation: computes observation poses that aim the camera at a specific 3D point. Returns high-res left/right views for precise triangulation.
+
+```bash
+curl -X POST http://localhost:8100/observe/targeted \
+  -H "Content-Type: application/json" \
+  -d '{"target": [0.3, 0.05, 0.45], "width": 1024, "height": 768}'
+```
+
 ## Camera System
 
 A single camera mounted on the gripper base:
 
 | Property | Value |
 |----------|-------|
-| FOV | 90° vertical |
-| Default render | 1024×768 |
-| Position | Centered on gripper base |
+| FOV | 60° vertical |
+| Default render | 640×480 (scan), 1024×768 (targeted) |
+| Mount | Centered on gripper base, looking forward |
 
-For 3D perception, the arm moves to different **observation poses** (left, right, center) to capture the scene from multiple viewpoints. This provides a wide angular baseline (~58°) for triangulation — much more robust than a fixed narrow-baseline stereo setup.
+### Observation Poses
 
-RAServ's perception pipeline uses the `/observe` endpoint to capture multi-pose images, then triangulates object positions from the correspondences.
+For 3D perception, the arm moves to **observation poses** to capture the scene from multiple viewpoints:
+
+| Pose | Joint config | Camera position | Use |
+|------|-------------|----------------|-----|
+| center | `[0, -0.6, 0, -1.2, 0, 2.4, 0]` | [0.11, 0.00, 0.80] | Scene overview |
+| left | `[0.5, -0.6, -0.8, -1.2, 0, 2.4, 0]` | [0.12, -0.10, 0.77] | Left viewpoint |
+| right | `[-0.5, -0.6, 0.8, -1.2, 0, 2.4, 0]` | [0.12, 0.10, 0.77] | Right viewpoint |
+
+- **Baseline**: ~19cm between left/right poses
+- **Angular separation**: ~23°
+- **All poses physics-verified** with gravity compensation (not FK-only)
+
+### Targeted Observation
+
+Given a 3D target point, the arm computes custom left/right poses that aim the camera directly at that point:
+- j1 (base rotation) adjusted for lateral aim: `j1 = target_y / 0.49`
+- Left/right offset: `j1 ± 0.5` with `j3` compensation to maintain aim
+- Same ~19cm baseline regardless of target location
+- Used for sub-cm accuracy when the standard scan isn't precise enough
+
+### Gravity Compensation
+
+PD position actuators have significant steady-state error under gravity. The arm applies gravity compensation each step by copying `qfrc_bias` to `qfrc_applied` for all arm joint DOFs. This ensures joints track their targets accurately (< 0.001 rad error for joints 1-5).
 
 ## Interaction Zone
 
-A visible green rectangle on the table surface defines the safe interaction area — the region visible from the observation poses **and** reachable by the arm.
+A visible green rectangle on the table surface defines the safe interaction area — visible from the observation poses **and** reachable by the arm.
 
-- Default bounds: `[0.13, 0.88, -0.30, 0.30]` (x_min, x_max, y_min, y_max)
-- Computed from camera frustum intersection with 2cm safety margin
+- Default bounds: `[0.19, 0.88, -0.37, 0.37]` (x_min, x_max, y_min, y_max)
+- Computed from camera frustum intersection across all observation poses
 - Scene loading **rejects** props placed outside the zone
 - Runtime checks detect objects that slide/fall outside during execution
 
@@ -127,7 +166,7 @@ scene:
 workspace:
   bounds: [0.1, 0.9, -0.4, 0.4]    # arm reachable area
   surface_height: 0.42
-  interaction_zone: [0.13, 0.88, -0.30, 0.30]  # camera ∩ arm ∩ margin
+  interaction_zone: [0.19, 0.88, -0.37, 0.37]  # camera ∩ arm ∩ margin
 
 props:
   - id: "red_box"
@@ -146,15 +185,15 @@ props:
 robot-arm-sim/
 ├── src/
 │   ├── sim.py       # Simulation engine — lifecycle, camera, snapshots, IZ checks
-│   ├── arm.py       # Arm controller — Jacobian IK, L-shaped motion, observe poses
-│   ├── scene.py     # Scene management — MJCF generation, interaction zone visualization
+│   ├── arm.py       # Arm controller — IK, motion, observation poses, gravity comp
+│   ├── scene.py     # Scene management — MJCF generation, IZ visualization
 │   └── api.py       # FastAPI REST endpoints
 ├── models/
 │   └── panda_arm.xml  # MuJoCo MJCF model (arm + gripper + camera + table)
 ├── configs/
 │   ├── panda.yaml     # Arm config (joints, IK, motion)
 │   └── scenes/
-│       └── blocks.yaml  # Default scene — colored blocks with interaction zone
+│       └── blocks.yaml  # Default scene — colored blocks
 ├── tests/
 │   └── test_observe.py
 ├── run.py
@@ -167,6 +206,7 @@ robot-arm-sim/
 - **Safe transit** — Mandatory retract after every placement
 - **Damped Jacobian IK** — Position primary, orientation as nullspace bias
 - **Observation poses** — center, left, right for multi-pose perception
+- **Targeted poses** — dynamically computed for specific object close-ups
 
 ## License
 
