@@ -7,7 +7,7 @@ workspace:
   surface_height: 0.42
   # Interaction zone: region visible from observation poses AND reachable by arm
   # Computed from camera frustum intersection with 2cm safety margin
-  interaction_zone: [0.13, 0.88, -0.30, 0.30]
+  interaction_zone: [0.19, 0.88, -0.37, 0.37]
 
 props:
   - id: "red_box"
