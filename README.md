@@ -212,6 +212,10 @@ robot-arm-sim/
 - **Observation poses** — center, left, right for multi-pose perception
 - **Targeted poses** — dynamically computed for specific object close-ups
 
+## AI Disclaimer
+
+This project was built with significant AI assistance (architecture, code, docs). Human-directed, AI-implemented.
+
 ## License
 
 MIT
